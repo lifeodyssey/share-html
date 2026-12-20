@@ -338,6 +338,9 @@ function routeSeoHtml(
     `    <meta property="og:title" content="${pageTitle} | Share HTML" />`,
     `    <meta property="og:description" content="${description}" />`,
     `    <meta property="og:image" content="${origin}/og.png" />`,
+    '    <meta property="og:image:type" content="image/png" />',
+    '    <meta property="og:image:width" content="1200" />',
+    '    <meta property="og:image:height" content="630" />',
     '    <meta name="twitter:card" content="summary_large_image" />',
     `    <meta name="twitter:title" content="${pageTitle} | Share HTML" />`,
     `    <meta name="twitter:description" content="${description}" />`,
@@ -393,6 +396,7 @@ function marketingSeoHtml(page: MarketingPage, rawOrigin: string): string {
     '    <meta name="twitter:title" content="' + title + '" />',
     '    <meta name="twitter:description" content="' + description + '" />',
     '    <meta name="twitter:image" content="' + escapedOrigin + '/og.png" />',
+    '    <meta name="twitter:image:alt" content="' + title + '" />',
     '    <script type="application/ld+json">' + schema + '</script>',
     '    <title>' + title + '</title>',
   ].join("\n");
