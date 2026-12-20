@@ -115,6 +115,38 @@ test("getShareBySlug: returns null when no rows returned", async () => {
   assert.equal(result, null);
 });
 
+test("getShareBySlug: bounds Supabase REST calls with an abort timeout", async () => {
+  let observedMs: number | undefined;
+  let aborted = false;
+  const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    observedMs = ms;
+    const controller = new AbortController();
+    queueMicrotask(() => controller.abort(new Error("timed out")));
+    return controller.signal;
+  });
+  vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) => {
+    const { promise, reject } = Promise.withResolvers<Response>();
+    const signal = init?.signal;
+    if (!signal) {
+      reject(new Error("request dispatched without abort signal"));
+      return promise;
+    }
+    signal.addEventListener("abort", () => {
+      aborted = true;
+      reject(signal.reason ?? new Error("aborted"));
+    });
+    return promise;
+  });
+
+  try {
+    await assert.rejects(() => getShareBySlug(makeEnv(), "abc"), /timed out/);
+    assert.equal(aborted, true);
+    assert.ok(observedMs !== undefined && observedMs > 0 && observedMs <= 10_000);
+  } finally {
+    timeoutSpy.mockRestore();
+  }
+});
+
 test("getShareBySlug: URL-encodes the slug", async () => {
   let capturedUrl: string | undefined;
   vi.stubGlobal("fetch", async (url: unknown) => {

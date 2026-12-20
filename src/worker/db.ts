@@ -1,5 +1,6 @@
 import type { PublicShare, ShareRecord } from "../shared/types.ts";
 import { appOrigin, previewOrigin } from "./config.ts";
+import { SUPABASE_REQUEST_TIMEOUT_MS } from "./constants.ts";
 
 // Minimal structural interface covering the env fields used by these helpers.
 // The full Env type in index.ts is a superset that satisfies this interface.
@@ -33,7 +34,8 @@ async function restRequest<T>(env: DbEnv, path: string, init: RequestInit = {}):
 
   const response = await fetch(`${env.SUPABASE_URL}/rest/v1/${path}`, {
     ...init,
-    headers
+    headers,
+    signal: AbortSignal.timeout(SUPABASE_REQUEST_TIMEOUT_MS)
   });
 
   if (!response.ok) {

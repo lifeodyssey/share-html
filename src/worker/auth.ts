@@ -1,4 +1,5 @@
 import { json } from "./http.ts";
+import { SUPABASE_REQUEST_TIMEOUT_MS } from "./constants.ts";
 import {
   getUserProfile,
   insertUserProfile,
@@ -27,7 +28,8 @@ export async function getUserFromToken(token: string, env: AuthEnv): Promise<Aut
     headers: {
       apikey: env.SUPABASE_PUBLISHABLE_KEY,
       authorization: `Bearer ${token}`
-    }
+    },
+    signal: AbortSignal.timeout(SUPABASE_REQUEST_TIMEOUT_MS)
   });
 
   if (!response.ok) throw new Error(`Supabase auth returned ${response.status}`);

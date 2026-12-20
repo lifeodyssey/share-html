@@ -3,6 +3,7 @@ import { MCP_ENDPOINT, SITE_ORIGIN } from "../shared/origins.ts";
 export { MCP_ENDPOINT, SITE_ORIGIN };
 export const SUPABASE_AUTH_ISSUER = "https://hihvtuyweqxnsmqmegdt.supabase.co/auth/v1";
 export const FIRST_PARTY_CONTENT_SIGNAL = "search=yes, ai-input=yes, ai-train=no, use=reference";
+export const SUPABASE_REQUEST_TIMEOUT_MS = 5000;
 export const USER_CONTENT_SIGNAL = "search=no, ai-input=no, ai-train=no, use=immediate";
 export const DISCOVERY_LINKS = [
   '</.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"',

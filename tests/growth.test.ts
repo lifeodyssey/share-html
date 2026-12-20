@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { readFileSync } from "node:fs";
+import { test, vi } from "vitest";
 
+import worker from "../src/worker/index.ts";
 import { INDEXABLE_PATHS } from "../src/shared/marketing.ts";
 import {
   INDEXNOW_PATHS,
@@ -8,6 +10,28 @@ import {
   redactIndexNowPayload,
   waitForIndexNowKey,
 } from "../scripts/submit-indexnow.mjs";
+
+const INDEXNOW_KEY = "3c83b82ef780d38aa4ac0c43116d705c";
+
+test("public IndexNow key file is exact and passes through the Worker without SPA fallback", async () => {
+  const body = readFileSync(new URL(`../public/${INDEXNOW_KEY}.txt`, import.meta.url), "utf8");
+  assert.equal(body, INDEXNOW_KEY);
+
+  const assetsFetch = vi.fn(async () => new Response(body, {
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  }));
+  const env = { ASSETS: { fetch: assetsFetch } } as never;
+  const response = await worker.fetch(
+    new Request(`https://sharehtml.zhenjia.dev/${INDEXNOW_KEY}.txt`),
+    env,
+    { waitUntil: vi.fn() } as never
+  );
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(await response.text(), INDEXNOW_KEY);
+  assert.equal(assetsFetch.mock.calls.length, 1);
+});
 
 test("IndexNow allowlist stays identical to the first-party sitemap", () => {
   assert.deepEqual(INDEXNOW_PATHS, INDEXABLE_PATHS);
