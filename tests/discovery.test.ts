@@ -67,6 +67,19 @@ test("robotsTxt: allows search, opts out of training, and does not grant AI inpu
   assert.ok(!txt.includes("ai-input=yes"), "same-origin user content must not receive a global AI-input grant");
 });
 
+test("robotsTxt: disallows unlisted share and preview routes while keeping first-party pages crawlable", () => {
+  const txt = robotsTxt();
+  for (const agent of ["*", "OAI-SearchBot", "ChatGPT-User"]) {
+    const start = txt.indexOf(`User-agent: ${agent}\n`);
+    assert.ok(start >= 0, `expected a robots group for ${agent}`);
+    const nextGroup = txt.indexOf("\n\n", start);
+    const group = txt.slice(start, nextGroup === -1 ? undefined : nextGroup);
+    assert.match(group, /^Allow: \/$/m, `${agent} must allow first-party pages`);
+    assert.match(group, /^Disallow: \/s\/$/m, `${agent} must not crawl share pages`);
+    assert.match(group, /^Disallow: \/v\/$/m, `${agent} must not crawl preview pages`);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // openApiDocument
 // ---------------------------------------------------------------------------

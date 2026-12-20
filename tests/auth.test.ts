@@ -197,6 +197,38 @@ test("getUserFromToken: throws when Supabase auth returns non-ok", async () => {
   );
 });
 
+test("getUserFromToken: bounds the Supabase auth request with an abort timeout", async () => {
+  let observedMs: number | undefined;
+  let aborted = false;
+  const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    observedMs = ms;
+    const controller = new AbortController();
+    queueMicrotask(() => controller.abort(new Error("timed out")));
+    return controller.signal;
+  });
+  vi.stubGlobal("fetch", (_url: unknown, init?: RequestInit) => {
+    const { promise, reject } = Promise.withResolvers<Response>();
+    const signal = init?.signal;
+    if (!signal) {
+      reject(new Error("request dispatched without abort signal"));
+      return promise;
+    }
+    signal.addEventListener("abort", () => {
+      aborted = true;
+      reject(signal.reason ?? new Error("aborted"));
+    });
+    return promise;
+  });
+
+  try {
+    await assert.rejects(() => getUserFromToken("tok", makeEnv()), /timed out/);
+    assert.equal(aborted, true);
+    assert.ok(observedMs !== undefined && observedMs > 0 && observedMs <= 10_000);
+  } finally {
+    timeoutSpy.mockRestore();
+  }
+});
+
 test("getUserFromToken: profile lookup uses correct RestAPI path with user id", async () => {
   const capturedUrls: string[] = [];
   vi.stubGlobal("fetch", async (url: unknown, init?: RequestInit) => {

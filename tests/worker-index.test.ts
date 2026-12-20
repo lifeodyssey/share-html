@@ -219,6 +219,21 @@ test.each([
   assert.ok(!html.includes("not ready"));
 });
 
+test("worker fetch: preview errors remain noindex with user-content signals", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", {
+    headers: { "content-type": "application/json" },
+  })));
+  const response = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/v/missing-slug/"),
+    makeEnv(),
+    makeCtx()
+  );
+
+  assert.equal(response.status, 404);
+  assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow, noarchive, nosnippet, noimageindex");
+  assert.equal(response.headers.get("content-signal"), "search=no, ai-input=no, ai-train=no, use=immediate");
+});
+
 test("worker fetch: unknown browser route is a real noindex 404", async () => {
   const env = makeEnv();
   const response = await worker.fetch(
