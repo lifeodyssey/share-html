@@ -42,6 +42,7 @@ function makeEnv(overrides: Record<string, unknown> = {}) {
     SHARE_HTML_BUCKET: {
       put: vi.fn(async () => {}),
       get: vi.fn(async () => null),
+      delete: vi.fn(async () => {}),
     },
     ...overrides,
   } as any;
@@ -633,7 +634,7 @@ test("createShareRecord: R2 failure rolls back lifecycle_status to failed", asyn
   vi.stubGlobal("fetch", fetchMock);
 
   const env = makeEnv({
-    SHARE_HTML_BUCKET: { put: putMock, get: vi.fn(async () => null) },
+    SHARE_HTML_BUCKET: { put: putMock, get: vi.fn(async () => null), delete: vi.fn(async () => {}) },
   });
   const ctx = makeCtx();
   const req = makeRequest();
@@ -646,6 +647,80 @@ test("createShareRecord: R2 failure rolls back lifecycle_status to failed", asyn
 
   assert.equal(result.status, 500, "R2 failure should return 500");
   assert.equal(patchedToFailed, true, "should PATCH lifecycle_status to 'failed' on R2 error");
+});
+
+test("createShareRecord: deletes the stored R2 object when asset metadata fails after put", async () => {
+  const shareRow = makeShareRow();
+  const putMock = vi.fn(async () => {});
+  const deleteMock = vi.fn(async () => {});
+  vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    if (method === "GET" && u.includes("slug=eq.")) return supabaseOk([]);
+    if (method === "GET" && u.includes("creator_ip_hash")) return supabaseOk([]);
+    if (method === "POST" && u.includes("shares?select=*")) return supabaseOk([shareRow]);
+    if (method === "POST" && u.includes("share_assets")) return new Response("asset insert failed", { status: 500 });
+    if (method === "PATCH") return supabaseOk([shareRow]);
+    throw new Error(`Unexpected: ${method} ${u}`);
+  }));
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const env = makeEnv({
+      SHARE_HTML_BUCKET: { put: putMock, get: vi.fn(async () => null), delete: deleteMock },
+    });
+    const result = await createShareRecord(env, makeCtx(), makeRequest(), {
+      html: MINIMAL_HTML,
+      title: "",
+      user: null,
+    });
+
+    assert.equal(result.status, 500);
+    assert.equal(putMock.mock.calls.length, 1);
+    assert.equal(deleteMock.mock.calls.length, 1, "should delete the orphaned R2 object");
+    assert.equal(deleteMock.mock.calls[0][0], putMock.mock.calls[0][0], "should delete the exact uploaded key");
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+test("createShareRecord: preserves 500 and upload_failed log when rollback update fails", async () => {
+  const shareRow = makeShareRow();
+  const putMock = vi.fn(async () => {
+    throw new Error("R2 write error");
+  });
+  vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    if (method === "GET" && u.includes("slug=eq.")) return supabaseOk([]);
+    if (method === "GET" && u.includes("creator_ip_hash")) return supabaseOk([]);
+    if (method === "POST" && u.includes("shares?select=*")) return supabaseOk([shareRow]);
+    if (method === "PATCH") return new Response("database unavailable", { status: 503 });
+    throw new Error(`Unexpected: ${method} ${u}`);
+  }));
+  const logs: string[] = [];
+  const errorSpy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  });
+  try {
+    const env = makeEnv({
+      SHARE_HTML_BUCKET: { put: putMock, get: vi.fn(async () => null), delete: vi.fn(async () => {}) },
+    });
+    const result = await createShareRecord(env, makeCtx(), makeRequest(), {
+      html: MINIMAL_HTML,
+      title: "",
+      user: null,
+    });
+
+    assert.equal(result.status, 500);
+    assert.equal(result.body.error, "Upload failed after metadata was created.");
+    const uploadFailed = logs
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .find((entry) => entry.event === "upload_failed");
+    assert.ok(uploadFailed, "should log upload_failed despite rollback failure");
+    assert.match(String(uploadFailed.message), /R2 write error/);
+  } finally {
+    errorSpy.mockRestore();
+  }
 });
 
 test("createShareRecord: calls ctx.waitUntil for the event log on success", async () => {
