@@ -19,6 +19,20 @@ type AnalyticsWindow = Window & {
   gtag?: (...args: unknown[]) => void;
 };
 
+export type ClientKind = "webdriver" | "headless_ua" | "browser";
+
+export function clientKind(): { client_kind: ClientKind; is_webdriver: boolean } {
+  if (typeof navigator === "undefined") return { client_kind: "browser", is_webdriver: false };
+  const is_webdriver = navigator.webdriver === true;
+  const userAgent = navigator.userAgent ?? "";
+  const client_kind: ClientKind = is_webdriver
+    ? "webdriver"
+    : /HeadlessChrome|Playwright|Puppeteer/i.test(userAgent)
+      ? "headless_ua"
+      : "browser";
+  return { client_kind, is_webdriver };
+}
+
 export function privacySignal(): boolean {
   return typeof navigator !== "undefined" && (navigator.doNotTrack === "1" ||
     (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true);
@@ -169,5 +183,6 @@ function sendGoogleEvent(event: string, route: string, acquisition: Acquisition)
     acquisition_campaign: acquisition.campaign ?? "unknown",
     referrer_domain: acquisition.referrer_domain ?? "unknown",
     transport: "browser", actor_evidence: "browser_event_self_reported",
+    ...clientKind(),
   });
 }

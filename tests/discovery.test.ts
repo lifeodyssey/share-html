@@ -58,6 +58,18 @@ test("robotsTxt: AI bots are disallowed (ClaudeBot)", () => {
   assert.ok(disallowAfter > claudeBotIndex, "expected Disallow: / after ClaudeBot entry");
 });
 
+test("robotsTxt: disallows every Claude/Anthropic crawler token", () => {
+  const txt = robotsTxt();
+  for (const agent of ["ClaudeBot", "Claude-SearchBot", "Claude-User", "anthropic-ai", "Claude-Web"]) {
+    const start = txt.indexOf(`User-agent: ${agent}\n`);
+    assert.ok(start >= 0, `expected ${agent} entry`);
+    const nextGroup = txt.indexOf("\n\n", start);
+    const group = txt.slice(start, nextGroup === -1 ? undefined : nextGroup);
+    assert.match(group, /^Disallow: \/$/m, `${agent} must be disallowed`);
+    assert.doesNotMatch(group, /^Allow: \/$/m, `${agent} must not be allowed`);
+  }
+});
+
 test("robotsTxt: allows search, opts out of training, and does not grant AI input globally", () => {
   const txt = robotsTxt();
   assert.ok(
