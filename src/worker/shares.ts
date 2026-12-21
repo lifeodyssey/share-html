@@ -213,11 +213,13 @@ export async function createShareRecord(
     expires_at: expiresAt
   });
 
+  let objectStored = false;
   try {
     await env.SHARE_HTML_BUCKET.put(r2Key, html, {
       httpMetadata: { contentType: "text/html; charset=utf-8" },
       customMetadata: { share_id: shareId, content_hash: contentHash }
     });
+    objectStored = true;
 
     await insertShareAsset(env, {
       share_id: shareId,
@@ -252,10 +254,21 @@ export async function createShareRecord(
       }
     };
   } catch (error) {
-    await updateShareScanResult(env, shareId, {
-      lifecycle_status: "failed",
-      moderation_status: "pending"
-    });
+    if (objectStored) {
+      try {
+        await env.SHARE_HTML_BUCKET.delete(r2Key);
+      } catch (cleanupError) {
+        console.error(JSON.stringify({ event: "upload_cleanup_failed", share_id: shareId, message: errorMessage(cleanupError) }));
+      }
+    }
+    try {
+      await updateShareScanResult(env, shareId, {
+        lifecycle_status: "failed",
+        moderation_status: "pending"
+      });
+    } catch (rollbackError) {
+      console.error(JSON.stringify({ event: "upload_rollback_failed", share_id: shareId, message: errorMessage(rollbackError) }));
+    }
     console.error(JSON.stringify({ event: "upload_failed", share_id: shareId, message: errorMessage(error) }));
     return { status: 500, body: { error: "Upload failed after metadata was created." } };
   }
