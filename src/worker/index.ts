@@ -58,6 +58,11 @@ import {
 import { handleMcpRequest } from "./mcp.ts";
 import { getShareBySlug } from "./db.ts";
 import { handleA2aRequest } from "./a2a.ts";
+import {
+  blocksClaudeCrawler,
+  claudeForbiddenResponse,
+  logEdgeAgentSignal,
+} from "./telemetry.ts";
 
 type Env = {
   ANALYTICS_ENABLED?: string;
@@ -86,6 +91,8 @@ type Env = {
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    logEdgeAgentSignal(request);
+    if (blocksClaudeCrawler(request, url.pathname)) return claudeForbiddenResponse();
     if (url.pathname === "/api/analytics/events") return ingestBrowserEvent(request, env);
     if (url.pathname === "/report" || url.pathname === "/report/" || url.pathname === "/report/0923" || url.pathname === "/report/0923/index.html") {
       if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
