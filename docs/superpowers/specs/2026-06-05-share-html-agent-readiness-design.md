@@ -53,6 +53,7 @@
 
 实现位置:
 1. `index.html` inline `navigator.modelContext.provideContext` 的 `tools` 数组加一项(execute 里 `fetch("/api/shares", {method:"POST", body: formData})`)。
+   > **Superseded (historical doc)**: WebMCP registration now lives in `src/client/webmcp.ts` via `document.modelContext.registerTool()`.
 2. `src/worker/index.ts` 的 `/mcp` tools/list + tools/call:加 `create_share`,内部复用上传逻辑(见下方重构说明)。
 
 **重构说明**:当前上传逻辑在 worker 的 share-create handler 里(约 `index.ts:737–828`,读 `form.get("file")`)。为让 `/mcp` 复用,把"校验+扫描+写 R2+写 DB"抽成一个接受 `(html: string, title: string, user: AuthUser|null)` 的内部函数 `createShareRecord(...)`,HTTP handler 和 MCP handler 都调它。避免逻辑重复。

@@ -36,6 +36,7 @@ export type Tool = {
 
 type ModelContext = {
   registerTool: (tool: Tool, options?: ToolRegistrationOptions) => unknown;
+  unregisterTool?: (name: string) => unknown;
   waitForToolsUntil?: (promise: Promise<unknown>) => unknown;
 };
 
@@ -49,6 +50,14 @@ export type WebMcpRegistrationResult = {
 export type WebMcpRegistration = {
   ready: Promise<WebMcpRegistrationResult>;
   cleanup: () => void;
+};
+
+type RegistrationInstance = {
+  modelContext: ModelContext;
+  controller: AbortController;
+  registeredNames: Set<string>;
+  tornDown: boolean;
+  teardown: () => void;
 };
 
 type Phase = "available" | "registered" | "started" | "result";
@@ -79,7 +88,7 @@ const DESCRIBE_SHARE_HTML_TEXT = [
 let available = false;
 let registration: "pending" | "success" | "failure" = "pending";
 let observed = false;
-let activeController: AbortController | null = null;
+let activeRegistration: RegistrationInstance | null = null;
 const reported = new Set<string>();
 
 function emit(phase: Phase, outcome: "success" | "failure" | null, tool?: string): void {
@@ -131,25 +140,61 @@ function resolveModelContext(): ModelContext | null {
   return null;
 }
 
-function invokeRegisterTool(
-  modelContext: ModelContext,
-  tool: Tool,
-  signal: AbortSignal
-): Promise<unknown> {
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
+function settleAdvisoryResult(result: unknown): void {
+  if (isThenable(result)) {
+    void Promise.resolve(result).catch(() => {});
+  }
+}
+
+function safeUnregisterTool(modelContext: ModelContext, name: string): void {
+  if (typeof modelContext.unregisterTool !== "function") return;
   try {
-    return Promise.resolve(modelContext.registerTool(tool, { signal }));
+    settleAdvisoryResult(modelContext.unregisterTool(name));
+  } catch { /* Best-effort legacy teardown never blocks remaining unregistrations. */ }
+}
+
+function recordRegisteredTool(instance: RegistrationInstance, name: string): void {
+  if (instance.tornDown) {
+    // Late-settling registration from a torn-down round: unregister only when
+    // no newer round owns the registry so we never clobber an active round.
+    if (activeRegistration === null) {
+      safeUnregisterTool(instance.modelContext, name);
+    }
+    return;
+  }
+  instance.registeredNames.add(name);
+}
+
+function registerSingleTool(instance: RegistrationInstance, tool: Tool): Promise<void> {
+  let result: unknown;
+  try {
+    result = instance.modelContext.registerTool(tool, { signal: instance.controller.signal });
   } catch (error) {
     return Promise.reject(error);
   }
+
+  if (!isThenable(result)) {
+    recordRegisteredTool(instance, tool.name);
+    return Promise.resolve();
+  }
+
+  return Promise.resolve(result).then(() => {
+    recordRegisteredTool(instance, tool.name);
+  });
 }
 
 function notifyReadiness(modelContext: ModelContext, ready: Promise<unknown>): void {
   if (typeof modelContext.waitForToolsUntil !== "function") return;
   try {
-    const result = modelContext.waitForToolsUntil(ready);
-    if (result && typeof (result as PromiseLike<unknown>).then === "function") {
-      void Promise.resolve(result).catch(() => {});
-    }
+    settleAdvisoryResult(modelContext.waitForToolsUntil(ready));
   } catch { /* Readiness hint is advisory and never breaks registration. */ }
 }
 
@@ -240,6 +285,32 @@ async function executeCreateShare(
   return fetchToolResult("/api/shares", { method: "POST", body }, context?.signal);
 }
 
+function createRegistrationInstance(modelContext: ModelContext): RegistrationInstance {
+  const controller = new AbortController();
+  const instance: RegistrationInstance = {
+    modelContext,
+    controller,
+    registeredNames: new Set<string>(),
+    tornDown: false,
+    teardown: () => {
+      if (instance.tornDown) return;
+      instance.tornDown = true;
+      if (!controller.signal.aborted) {
+        controller.abort();
+      }
+      for (const name of instance.registeredNames) {
+        safeUnregisterTool(modelContext, name);
+      }
+      instance.registeredNames.clear();
+      if (activeRegistration === instance) {
+        activeRegistration = null;
+        registration = "pending";
+      }
+    },
+  };
+  return instance;
+}
+
 export function reportWebMcpState(): void {
   if (!observed) return;
   emit("available", available ? "success" : "failure");
@@ -265,10 +336,7 @@ export function instrumentWebMcpTool(tool: Tool): Tool {
 }
 
 export function registerShareHtmlTools(): WebMcpRegistration {
-  if (activeController) {
-    activeController.abort();
-    activeController = null;
-  }
+  activeRegistration?.teardown();
   registration = "pending";
 
   const modelContext = resolveModelContext();
@@ -288,24 +356,14 @@ export function registerShareHtmlTools(): WebMcpRegistration {
     };
   }
 
-  const controller = new AbortController();
-  activeController = controller;
-
-  const cleanup = (): void => {
-    if (!controller.signal.aborted) {
-      controller.abort();
-    }
-    if (activeController === controller) {
-      activeController = null;
-      registration = "pending";
-    }
-  };
+  const instance = createRegistrationInstance(modelContext);
+  activeRegistration = instance;
 
   const tools = webMcpTools().map(instrumentWebMcpTool);
   const ready = Promise.allSettled(
-    tools.map((tool) => invokeRegisterTool(modelContext, tool, controller.signal))
+    tools.map((tool) => registerSingleTool(instance, tool))
   ).then((results): WebMcpRegistrationResult => {
-    if (controller.signal.aborted || activeController !== controller) {
+    if (instance.tornDown || activeRegistration !== instance) {
       return {
         available: true,
         registeredCount: 0,
@@ -327,13 +385,11 @@ export function registerShareHtmlTools(): WebMcpRegistration {
 
   notifyReadiness(modelContext, ready);
 
-  return { ready, cleanup };
+  return { ready, cleanup: instance.teardown };
 }
 
 (import.meta as ImportMeta & { hot?: { dispose: (cb: () => void) => void } }).hot?.dispose(() => {
-  activeController?.abort();
-  activeController = null;
-  registration = "pending";
+  activeRegistration?.teardown();
 });
 
 export function webMcpTools(): Tool[] {
@@ -407,7 +463,7 @@ export function webMcpTools(): Tool[] {
       annotations: {
         readOnlyHint: false,
         consequentialHint: false,
-        untrustedContentHint: false,
+        untrustedContentHint: true,
       },
       execute: executeCreateShare,
     },

@@ -39,7 +39,22 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-test("Chrome 152+/160 document.modelContext.registerTool happy path with annotations, signal, waitForToolsUntil, and telemetry", async () => {
+function createChrome147Registry(initialNames: string[] = []) {
+  const registry = new Map<string, Tool | null>(initialNames.map((name) => [name, null]));
+  // Chrome 147 registerTool ignores the 2nd { signal } option and throws InvalidStateError on duplicate names.
+  const registerTool = vi.fn((tool: Tool) => {
+    if (registry.has(tool.name)) {
+      throw new DOMException(`Duplicate tool name: ${tool.name}`, "InvalidStateError");
+    }
+    registry.set(tool.name, tool);
+  });
+  const unregisterTool = vi.fn((name: string) => {
+    registry.delete(name);
+  });
+  return { registry, registerTool, unregisterTool };
+}
+
+test("Chrome 152+/160 document.modelContext.registerTool happy path with annotations, schema, signal, waitForToolsUntil, and telemetry", async () => {
   await enable();
   const registered: Array<{ tool: Tool; signal?: AbortSignal }> = [];
   const registerTool = vi.fn((tool: Tool, options?: { signal?: AbortSignal }) => {
@@ -87,13 +102,14 @@ test("Chrome 152+/160 document.modelContext.registerTool happy path with annotat
   expect(sharedSignal?.aborted).toBe(false);
   for (const entry of registered) {
     expect(entry.signal).toBe(sharedSignal);
+    expect(entry.tool.inputSchema.additionalProperties).toBe(false);
   }
 
   expect(Object.fromEntries(registered.map((entry) => [entry.tool.name, entry.tool.annotations]))).toEqual({
     describe_share_html: { readOnlyHint: true, consequentialHint: false, untrustedContentHint: false },
     get_public_share: { readOnlyHint: true, consequentialHint: false, untrustedContentHint: true },
     access_private_share: { readOnlyHint: false, consequentialHint: false, untrustedContentHint: true },
-    create_share: { readOnlyHint: false, consequentialHint: false, untrustedContentHint: false },
+    create_share: { readOnlyHint: false, consequentialHint: false, untrustedContentHint: true },
   });
 
   expect(events().map((event) => [event.event, event.outcome, event.transport])).toEqual([
@@ -124,6 +140,182 @@ test("Chrome 149-151 navigator.modelContext.registerTool fallback works for sync
   const result = await tools[0].execute({});
   expect(result.content[0].text).toContain("Share HTML");
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("Chrome 147 stateful registry: cleanup removes tools so BFCache re-init registers 4/4 without duplicate errors", async () => {
+  await enable();
+  const { registry, registerTool, unregisterTool } = createChrome147Registry();
+  Object.defineProperty(navigator, "modelContext", {
+    configurable: true,
+    value: { registerTool, unregisterTool },
+  });
+
+  const { registerShareHtmlTools } = await import("../../src/client/webmcp");
+
+  // Initial mount registers 4/4 tools.
+  const first = registerShareHtmlTools();
+  expect(await first.ready).toEqual({
+    available: true,
+    registeredCount: 4,
+    failedCount: 0,
+    aborted: false,
+  });
+  expect(registry.size).toBe(4);
+
+  // Simulate pagehide cleanup: all 4 tools are actually removed from the registry.
+  first.cleanup();
+  expect(registry.size).toBe(0);
+  expect(unregisterTool).toHaveBeenCalledTimes(4);
+
+  // Double cleanup is strictly idempotent.
+  first.cleanup();
+  expect(unregisterTool).toHaveBeenCalledTimes(4);
+
+  // Simulate pageshow (persisted: true) re-init: registers 4/4 cleanly with 0 duplicate errors.
+  const second = registerShareHtmlTools();
+  expect(await second.ready).toEqual({
+    available: true,
+    registeredCount: 4,
+    failedCount: 0,
+    aborted: false,
+  });
+  expect(registry.size).toBe(4);
+  expect(events().map((event) => [event.event, event.outcome])).toEqual([
+    ["webmcp_available", "success"],
+    ["webmcp_registered", "success"],
+  ]);
+});
+
+test("Chrome 147 stateful registry: synchronous double-init drains old tools first and old cleanup never touches new tools", async () => {
+  const { registry, registerTool, unregisterTool } = createChrome147Registry();
+  Object.defineProperty(navigator, "modelContext", {
+    configurable: true,
+    value: { registerTool, unregisterTool },
+  });
+
+  const { registerShareHtmlTools } = await import("../../src/client/webmcp");
+
+  // Synchronous double-init without awaiting first.ready in between.
+  const first = registerShareHtmlTools();
+  expect(registry.size).toBe(4);
+
+  const second = registerShareHtmlTools();
+  expect(await second.ready).toEqual({
+    available: true,
+    registeredCount: 4,
+    failedCount: 0,
+    aborted: false,
+  });
+  expect(registry.size).toBe(4);
+  expect(unregisterTool).toHaveBeenCalledTimes(4);
+
+  // Calling stale first.cleanup() must not unregister second's active tools.
+  first.cleanup();
+  expect(registry.size).toBe(4);
+  expect(unregisterTool).toHaveBeenCalledTimes(4);
+
+  second.cleanup();
+  second.cleanup();
+  expect(registry.size).toBe(0);
+  expect(unregisterTool).toHaveBeenCalledTimes(8);
+});
+
+test("Chrome 147 stateful registry: cleanup only unregisters tools we succeeded in registering and survives unregisterTool errors", async () => {
+  const externalToolName = "describe_share_html";
+  const { registry, registerTool } = createChrome147Registry([externalToolName]);
+  let unregisterAttempts = 0;
+  const unregisterTool = vi.fn((name: string) => {
+    unregisterAttempts += 1;
+    if (unregisterAttempts === 1) {
+      throw new Error("transient unregister failure");
+    }
+    registry.delete(name);
+    return Promise.reject(new Error("ignored async rejection"));
+  });
+
+  Object.defineProperty(navigator, "modelContext", {
+    configurable: true,
+    value: { registerTool, unregisterTool },
+  });
+
+  const { registerShareHtmlTools } = await import("../../src/client/webmcp");
+  const handle = registerShareHtmlTools();
+  expect(await handle.ready).toEqual({
+    available: true,
+    registeredCount: 3,
+    failedCount: 1,
+    aborted: false,
+  });
+  expect(registry.size).toBe(4);
+
+  handle.cleanup();
+  // Never touched the pre-existing external tool, only attempted our 3 succeeded tools.
+  expect(unregisterTool).toHaveBeenCalledTimes(3);
+  expect(unregisterTool).not.toHaveBeenCalledWith(externalToolName);
+  expect(registry.has(externalToolName)).toBe(true);
+  // First owned tool threw before delete; the remaining 2 were still unregistered.
+  expect(registry.size).toBe(2);
+});
+
+test("legacy unregisterTool surface: late-settling async registration cleans up only when no newer round is active", async () => {
+  const registry = new Map<string, Tool>();
+  const gates: Array<ReturnType<typeof deferred<void>>> = [];
+  let round = 0;
+
+  const registerTool = vi.fn((tool: Tool) => {
+    if (round === 1) {
+      const gate = deferred<void>();
+      gates.push(gate);
+      return gate.promise.then(() => {
+        registry.set(tool.name, tool);
+      });
+    }
+    registry.set(tool.name, tool);
+    return Promise.resolve();
+  });
+  const unregisterTool = vi.fn((name: string) => {
+    registry.delete(name);
+  });
+
+  Object.defineProperty(navigator, "modelContext", {
+    configurable: true,
+    value: { registerTool, unregisterTool },
+  });
+
+  const { registerShareHtmlTools } = await import("../../src/client/webmcp");
+
+  // Case 1: torn down with no replacement -> late resolution unregisters leaked tools.
+  round = 1;
+  const abortedSolo = registerShareHtmlTools();
+  abortedSolo.cleanup();
+  for (const gate of gates.splice(0)) gate.resolve();
+  expect(await abortedSolo.ready).toEqual({
+    available: true,
+    registeredCount: 0,
+    failedCount: 0,
+    aborted: true,
+  });
+  expect(registry.size).toBe(0);
+  expect(unregisterTool).toHaveBeenCalledTimes(4);
+
+  // Case 2: superseded by round 2 -> late resolution from round 1 must NOT unregister round 2's tools.
+  unregisterTool.mockClear();
+  round = 1;
+  const superseded = registerShareHtmlTools();
+  round = 2;
+  const active = registerShareHtmlTools();
+  await active.ready;
+  expect(registry.size).toBe(4);
+
+  for (const gate of gates.splice(0)) gate.resolve();
+  expect(await superseded.ready).toEqual({
+    available: true,
+    registeredCount: 0,
+    failedCount: 0,
+    aborted: true,
+  });
+  expect(unregisterTool).not.toHaveBeenCalled();
+  expect(registry.size).toBe(4);
 });
 
 test("unavailable browser and legacy-only provideContext report unavailable without throwing", async () => {
@@ -171,12 +363,20 @@ test("consent granted after registration reports availability and registration o
   expect(document.querySelector('script[src*="googletagmanager"]')).toBeNull();
 });
 
-test("cleanup() aborts signal idempotently and double-init aborts prior registration first", async () => {
-  await enable();
+test("concurrent overlapping inits protect active registration state and emit webmcp_registered once", async () => {
+  const firstGates: Array<ReturnType<typeof deferred<void>>> = [];
   const signals: AbortSignal[] = [];
+  let invocation = 0;
+
   const registerTool = vi.fn((_tool: Tool, options?: { signal?: AbortSignal }) => {
     if (options?.signal && !signals.includes(options.signal)) {
       signals.push(options.signal);
+    }
+    invocation += 1;
+    if (invocation <= 4) {
+      const gate = deferred<void>();
+      firstGates.push(gate);
+      return gate.promise;
     }
     return Promise.resolve();
   });
@@ -185,23 +385,41 @@ test("cleanup() aborts signal idempotently and double-init aborts prior registra
     value: { registerTool },
   });
 
-  const { registerShareHtmlTools } = await import("../../src/client/webmcp");
-  const first = registerShareHtmlTools();
-  await first.ready;
-  expect(signals).toHaveLength(1);
-  expect(signals[0].aborted).toBe(false);
+  const { registerShareHtmlTools, reportWebMcpState } = await import("../../src/client/webmcp");
 
+  // Init #1 stays pending while init #2 starts and completes.
+  const first = registerShareHtmlTools();
   const second = registerShareHtmlTools();
-  await second.ready;
+  expect(await second.ready).toEqual({
+    available: true,
+    registeredCount: 4,
+    failedCount: 0,
+    aborted: false,
+  });
   expect(signals).toHaveLength(2);
   expect(signals[0].aborted).toBe(true);
   expect(signals[1].aborted).toBe(false);
 
-  // Calling stale first.cleanup() must not disturb the active second registration.
+  // Init #1 settles afterwards and its stale cleanup() is called.
+  for (const gate of firstGates) gate.resolve();
+  expect(await first.ready).toEqual({
+    available: true,
+    registeredCount: 0,
+    failedCount: 0,
+    aborted: true,
+  });
   first.cleanup();
   expect(signals[1].aborted).toBe(false);
 
-  // Cleanup is idempotent.
+  // Enabling analytics now proves init #1 cleanup did NOT reset init #2's active registration state.
+  await enable();
+  reportWebMcpState();
+  expect(events().map((event) => [event.event, event.outcome])).toEqual([
+    ["webmcp_available", "success"],
+    ["webmcp_registered", "success"],
+  ]);
+
+  // Cleanup of active handle is idempotent.
   second.cleanup();
   second.cleanup();
   expect(signals[1].aborted).toBe(true);
@@ -235,13 +453,14 @@ test("mid-flight abort suppresses stale webmcp_registered events", async () => {
   ]);
 });
 
-test("partial registerTool rejections via Promise.allSettled still report success without leaking errors", async () => {
+test("partial registerTool rejections (1 succeeded, 3 failed) still report success without leaking errors", async () => {
   await enable();
   let callIndex = 0;
   const registerTool = vi.fn(() => {
     callIndex += 1;
     if (callIndex === 1) throw new Error("private sync failure");
     if (callIndex === 2) return Promise.reject(new Error("private async failure"));
+    if (callIndex === 3) return Promise.reject(new Error("private third failure"));
     return Promise.resolve();
   });
   const waitForToolsUntil = vi.fn(() => Promise.reject(new Error("advisory wait error")));
@@ -255,15 +474,15 @@ test("partial registerTool rejections via Promise.allSettled still report succes
 
   expect(summary).toEqual({
     available: true,
-    registeredCount: 2,
-    failedCount: 2,
+    registeredCount: 1,
+    failedCount: 3,
     aborted: false,
   });
   expect(events().map((event) => [event.event, event.outcome])).toEqual([
     ["webmcp_available", "success"],
     ["webmcp_registered", "success"],
   ]);
-  expect(JSON.stringify(events())).not.toMatch(/private sync|private async|advisory/);
+  expect(JSON.stringify(events())).not.toMatch(/private sync|private async|private third|advisory/);
 });
 
 test("all-rejected registerTool reports webmcp_registered failure without throwing or leaking details", async () => {
@@ -298,13 +517,30 @@ test("get_public_share and access_private_share validate inputs and fetch withou
   const { webMcpTools } = await import("../../src/client/webmcp");
   const getPublic = webMcpTools().find((tool) => tool.name === "get_public_share")!;
   const accessPrivate = webMcpTools().find((tool) => tool.name === "access_private_share")!;
+  const createShare = webMcpTools().find((tool) => tool.name === "create_share")!;
 
   expect(await getPublic.execute({})).toEqual({
     content: [{ type: "text", text: "Missing required slug." }],
     isError: true,
   });
+  expect(await getPublic.execute({ slug: "" })).toEqual({
+    content: [{ type: "text", text: "Missing required slug." }],
+    isError: true,
+  });
   expect(await accessPrivate.execute({ slug: "demo" })).toEqual({
     content: [{ type: "text", text: "Missing required slug or accessKey." }],
+    isError: true,
+  });
+  expect(await accessPrivate.execute({ slug: "", accessKey: "secret" })).toEqual({
+    content: [{ type: "text", text: "Missing required slug or accessKey." }],
+    isError: true,
+  });
+  expect(await accessPrivate.execute({ slug: "demo", accessKey: "" })).toEqual({
+    content: [{ type: "text", text: "Missing required slug or accessKey." }],
+    isError: true,
+  });
+  expect(await createShare.execute({ html: "" })).toEqual({
+    content: [{ type: "text", text: "Missing required html." }],
     isError: true,
   });
   expect(await getPublic.execute({ slug: "demo" })).toEqual({
@@ -336,12 +572,12 @@ test("execute(input, { signal }) forwards AbortSignal to fetch and handles Abort
     expect(init?.signal).toBe(activeController.signal);
   }
 
-  // 2. Mid-flight AbortError is returned cleanly as an isError result without throwing.
+  // 2. Mid-flight AbortError is returned cleanly as an isError result without throwing
+  // (both DOMException AbortError and Error-shaped AbortError even without signal.aborted).
   const midFlightController = new AbortController();
   vi.mocked(fetch).mockImplementation(async (url, init) => {
     if (url === "/api/analytics/events") return new Response(null, { status: 204 });
     expect(init?.signal).toBe(midFlightController.signal);
-    midFlightController.abort();
     throw new DOMException("The operation was aborted.", "AbortError");
   });
 
@@ -357,6 +593,17 @@ test("execute(input, { signal }) forwards AbortSignal to fetch and handles Abort
     event: "webmcp_result",
     outcome: "failure",
     tool: "get_public_share",
+  });
+
+  vi.mocked(fetch).mockImplementation(async (url) => {
+    if (url === "/api/analytics/events") return new Response(null, { status: 204 });
+    const err = new Error("aborted");
+    err.name = "AbortError";
+    throw err;
+  });
+  expect(await tools.get_public_share.execute({ slug: "cancelled-slug" })).toEqual({
+    content: [{ type: "text", text: "Request aborted." }],
+    isError: true,
   });
 
   // 3. Pre-aborted signal returns immediately without invoking fetch.
