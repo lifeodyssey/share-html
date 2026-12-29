@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "vitest";
 
 import { LLMS_TXT, MCP_ENDPOINT, SHARE_HTML_SKILL, SITE_ORIGIN } from "../src/worker/constants.ts";
@@ -14,7 +16,7 @@ import {
   sitemapXml,
   webMcpManifest,
 } from "../src/worker/discovery.ts";
-import { INDEXABLE_PATHS } from "../src/shared/marketing.ts";
+import { INDEXABLE_PATHS, marketingPageForPath } from "../src/shared/marketing.ts";
 
 // ---------------------------------------------------------------------------
 // robotsTxt
@@ -351,38 +353,112 @@ test("sitemapXml: lists the exact first-party acquisition pages and never a shar
 test("mcpRegistryManifest: matches the publishable remote-only server.json", () => {
   const manifest = mcpRegistryManifest();
   const file = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"));
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.deepEqual(manifest, file);
-  assert.equal(manifest.name, "dev.zhenjia/share-html");
+  assert.equal(manifest.name, "io.github.lifeodyssey/share-html");
+  assert.equal(manifest.version, "0.1.2");
+  assert.equal(pkg.version, manifest.version);
   assert.equal(manifest.websiteUrl, `${SITE_ORIGIN}/agents`);
+  assert.deepEqual(manifest.icons, [{
+    src: `${SITE_ORIGIN}/logo.svg`,
+    mimeType: "image/svg+xml",
+    sizes: ["any"],
+  }]);
   assert.deepEqual(manifest.remotes, [{
     type: "streamable-http",
-    url: MCP_ENDPOINT,
+    url: "https://sharehtml.dev/mcp",
   }]);
+  assert.equal(MCP_ENDPOINT, "https://sharehtml.dev/mcp");
   assert.ok(!("packages" in manifest));
 });
 
-test("MCP Registry workflow publishes the branded identity before deprecating the legacy identity", () => {
+test("MCP Registry workflow publishes io.github.lifeodyssey/share-html via GitHub OIDC against sharehtml.dev", () => {
   const workflow = readFileSync(
     new URL("../.github/workflows/publish-mcp.yml", import.meta.url),
     "utf8"
   );
+  const loginIndex = workflow.indexOf("./mcp-publisher login github-oidc");
   const publishIndex = workflow.indexOf("./mcp-publisher publish");
-  const deprecateIndex = workflow.indexOf("./mcp-publisher status");
 
-  assert.ok(workflow.includes("MCP_REGISTRY_NAME: dev.zhenjia/share-html"));
-  assert.ok(workflow.includes("MCP_REGISTRY_DOMAIN: zhenjia.dev"));
-  assert.ok(workflow.includes("secrets.MCP_REGISTRY_PRIVATE_KEY"));
-  assert.ok(workflow.includes("login dns"));
-  assert.ok(workflow.includes("io.github.lifeodyssey/share-html"));
-  assert.ok(workflow.includes("Moved to dev.zhenjia/share-html"));
-  assert.ok(workflow.includes("--yes"));
-  assert.equal(workflow.match(/include_deleted=true/g)?.length, 3);
-  assert.ok(publishIndex >= 0, "expected branded publish command");
-  assert.ok(deprecateIndex > publishIndex, "legacy deprecation must happen after branded publish");
+  assert.ok(workflow.includes("MCP_MACHINE_ORIGIN: https://sharehtml.dev"));
+  assert.ok(workflow.includes("MCP_REGISTRY_NAME: io.github.lifeodyssey/share-html"));
+  assert.ok(workflow.includes("inputs.confirm_publish == 'publish-sharehtml-mcp'"));
+  assert.ok(workflow.includes("id-token: write"));
+  assert.ok(workflow.includes("v1.7.9/mcp-publisher_linux_amd64.tar.gz"));
+  assert.ok(workflow.includes("ab128162b0616090b47cf245afe0a23f3ef08936fdce19074f5ba0a4469281ac"));
+  assert.ok(workflow.includes("include_deleted=true"));
+  assert.ok(workflow.includes("./mcp-publisher login github-oidc"));
+  assert.ok(workflow.includes("./mcp-publisher publish"));
+  assert.ok(workflow.includes('status == "active"'));
+  assert.ok(workflow.includes("isLatest == true"));
+  assert.ok(workflow.includes(".server.icons"));
+  assert.ok(loginIndex >= 0, "expected github-oidc login command");
+  assert.ok(publishIndex > loginIndex, "publish must happen after github-oidc login");
+
+  assert.ok(!workflow.includes("dev.zhenjia"));
+  assert.ok(!workflow.includes("workers.dev"));
+  assert.ok(!workflow.includes("MCP_REGISTRY_PRIVATE_KEY"));
+  assert.ok(!workflow.includes("login dns"));
+  assert.ok(!workflow.includes("./mcp-publisher status"));
 });
 
-test("mcpServerCard: advertises the bot-policy-independent machine endpoint", () => {
-  assert.equal(mcpServerCard().url, MCP_ENDPOINT);
+test("mcpServerCard: advertises the canonical sharehtml.dev MCP endpoint and aligned version", () => {
+  const card = mcpServerCard();
+  assert.equal(card.url, "https://sharehtml.dev/mcp");
+  assert.equal(card.serverInfo.version, "0.1.2");
+  assert.ok(!JSON.stringify(card).includes("workers.dev"));
+});
+
+test("llms.txt and /agents reference https://sharehtml.dev/mcp with zero workers.dev links", () => {
+  assert.ok(LLMS_TXT.includes("https://sharehtml.dev/mcp"));
+  assert.ok(!LLMS_TXT.includes("workers.dev"));
+
+  const agentsPage = marketingPageForPath("/agents");
+  assert.ok(agentsPage, "expected /agents marketing page");
+  const serialized = JSON.stringify(agentsPage);
+  assert.ok(serialized.includes("https://sharehtml.dev/mcp"));
+  assert.ok(!serialized.includes("workers.dev"));
+});
+
+test("wrangler.jsonc disables workers.dev and preview_urls while keeping all 4 custom domains", () => {
+  const raw = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  assert.ok(!raw.includes("workers.dev"), "wrangler.jsonc must not contain workers.dev");
+  const config = JSON.parse(raw);
+  assert.equal(config.workers_dev, false);
+  assert.equal(config.preview_urls, false);
+  assert.equal(config.assets?.run_worker_first, true);
+  assert.deepEqual(
+    config.routes,
+    [
+      { pattern: "sharehtml.dev", custom_domain: true },
+      { pattern: "www.sharehtml.dev", custom_domain: true },
+      { pattern: "v.sharehtml.dev", custom_domain: true },
+      { pattern: "sharehtml.zhenjia.dev", custom_domain: true },
+    ]
+  );
+});
+
+test("runtime src/, server.json, and wrangler.jsonc contain zero workers.dev references", () => {
+  const srcRoot = fileURLToPath(new URL("../src", import.meta.url));
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir)) {
+      const fullPath = join(dir, entry);
+      if (statSync(fullPath).isDirectory()) {
+        walk(fullPath);
+      } else {
+        files.push(fullPath);
+      }
+    }
+  };
+  walk(srcRoot);
+  files.push(
+    fileURLToPath(new URL("../server.json", import.meta.url)),
+    fileURLToPath(new URL("../wrangler.jsonc", import.meta.url))
+  );
+
+  const offending = files.filter((filePath) => readFileSync(filePath, "utf8").includes("workers.dev"));
+  assert.deepEqual(offending, []);
 });
 
 // ---------------------------------------------------------------------------

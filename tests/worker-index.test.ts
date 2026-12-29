@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, test, vi } from "vitest";
 
 import { createShareAccessKey, CURRENT_SHARE_ACCESS_KEY_VERSION, hashShareAccessKey } from "../src/worker/share-access.ts";
@@ -136,7 +137,7 @@ test("worker fetch: exposes and conditionally caches the standard A2A agent card
   assert.ok(etag && /^"share-html-a2a-1\.0\.0-[0-9a-f]{8}"$/.test(etag), `unexpected content-derived etag: ${etag}`);
   assert.notEqual(etag, '"share-html-a2a-1.0.0"', "etag must invalidate pre-migration static validator");
 
-  // Stale pre-migration ETag must NOT get 304 (e.g. cached clients on workers.dev).
+  // Stale pre-migration ETag must NOT get 304.
   const stale = await worker.fetch(
     new Request("https://sharehtml.dev/.well-known/agent-card.json", {
       headers: { "if-none-match": '"share-html-a2a-1.0.0"' },
@@ -181,15 +182,52 @@ test("worker fetch: exposes and conditionally caches the standard A2A agent card
   assert.equal(changed.status, 200);
 });
 
-test("worker fetch: serves the MCP Registry manifest and an env-bound IndexNow key", async () => {
+test("worker fetch: serves the MCP Registry manifest, discovery endpoints, and an env-bound IndexNow key", async () => {
   const env = { ...makeEnv(), INDEXNOW_KEY: "IndexNowKey-12345678" };
+  const expectedServerJson = JSON.parse(readFileSync(new URL("../server.json", import.meta.url), "utf8"));
   const manifest = await worker.fetch(
     new Request("https://sharehtml.dev/server.json"),
     env,
     makeCtx()
   );
   assert.equal(manifest.status, 200);
-  assert.equal((await manifest.json() as any).name, "dev.zhenjia/share-html");
+  const manifestJson = await manifest.json() as any;
+  assert.deepEqual(manifestJson, expectedServerJson);
+  assert.equal(manifestJson.name, "io.github.lifeodyssey/share-html");
+  assert.equal(manifestJson.version, "0.1.2");
+  assert.equal(manifestJson.remotes[0].url, "https://sharehtml.dev/mcp");
+  assert.ok(Array.isArray(manifestJson.icons) && manifestJson.icons.length > 0);
+
+  const serverCard = await worker.fetch(
+    new Request("https://sharehtml.dev/.well-known/mcp/server-card.json"),
+    env,
+    makeCtx()
+  );
+  assert.equal(serverCard.status, 200);
+  const serverCardJson = await serverCard.json() as any;
+  assert.equal(serverCardJson.url, "https://sharehtml.dev/mcp");
+  assert.equal(serverCardJson.serverInfo.version, "0.1.2");
+  assert.ok(!JSON.stringify(serverCardJson).includes("workers.dev"));
+
+  const llms = await worker.fetch(
+    new Request("https://sharehtml.dev/llms.txt"),
+    env,
+    makeCtx()
+  );
+  assert.equal(llms.status, 200);
+  const llmsText = await llms.text();
+  assert.ok(llmsText.includes("https://sharehtml.dev/mcp"));
+  assert.ok(!llmsText.includes("workers.dev"));
+
+  const agents = await worker.fetch(
+    new Request("https://sharehtml.dev/agents"),
+    env,
+    makeCtx()
+  );
+  assert.equal(agents.status, 200);
+  const agentsHtml = await agents.text();
+  assert.ok(agentsHtml.includes("https://sharehtml.dev/mcp"));
+  assert.ok(!agentsHtml.includes("workers.dev"));
 
   const key = await worker.fetch(
     new Request("https://sharehtml.dev/IndexNowKey-12345678.txt"),
@@ -349,7 +387,7 @@ test("page_served excludes HEAD, errors, unknown routes and Markdown discovery",
 });
 
 // ---------------------------------------------------------------------------
-// Domain migration: sharehtml.zhenjia.dev, www.sharehtml.dev, v.sharehtml.dev, workers.dev
+// Domain migration: sharehtml.zhenjia.dev, www.sharehtml.dev, v.sharehtml.dev, sharehtml.dev/mcp
 // ---------------------------------------------------------------------------
 
 test("legacy sharehtml.zhenjia.dev 301-redirects user and discovery GET/HEAD paths 1-to-1 to sharehtml.dev", async () => {
@@ -536,7 +574,7 @@ test("v.sharehtml.dev serves /v/* previews and /robots.txt, and 301-redirects no
   assert.equal(rootRedirect.headers.get("location"), "https://sharehtml.dev/s/abc?x=1");
 });
 
-test("workers.dev/mcp continues working identically and emits canonical https://sharehtml.dev share URLs", async () => {
+test("sharehtml.dev/mcp works and emits canonical https://sharehtml.dev share URLs", async () => {
   const shareRow = {
     id: "11111111-1111-4111-8111-111111111111",
     slug: "McP1234567",
@@ -576,7 +614,7 @@ test("workers.dev/mcp continues working identically and emits canonical https://
   };
 
   const response = await worker.fetch(
-    new Request("https://share-html.zhenjiazhou0127.workers.dev/mcp", {
+    new Request("https://sharehtml.dev/mcp", {
       method: "POST",
       headers: { "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
       body: JSON.stringify({

@@ -1,6 +1,7 @@
 import { MCP_ENDPOINT, PREVIEW_SITE_ORIGIN, SITE_ORIGIN } from "../shared/origins.ts";
 
 export { MCP_ENDPOINT, PREVIEW_SITE_ORIGIN, SITE_ORIGIN };
+export const MCP_SERVER_VERSION = "0.1.2";
 export const SUPABASE_AUTH_ISSUER = "https://hihvtuyweqxnsmqmegdt.supabase.co/auth/v1";
 export const FIRST_PARTY_CONTENT_SIGNAL = "search=yes, ai-input=yes, ai-train=no, use=reference";
 export const SUPABASE_REQUEST_TIMEOUT_MS = 5000;

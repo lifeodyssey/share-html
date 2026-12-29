@@ -29,7 +29,6 @@ First-party analytics separates browser reports, HTTP/MCP business outcomes, acq
 - Public preview origin: `https://v.sharehtml.dev` (isolated subdomain for public-unlisted `/v/:slug/` renders; private-link previews stay on `https://sharehtml.dev` for host-only grant cookies)
 - Legacy domain: `https://sharehtml.zhenjia.dev` (301 permanent redirects for browser/discovery routes; machine `/api/*`, `/mcp`, `/a2a` endpoints remain served non-breakingly)
 - GitHub repo: [https://github.com/lifeodyssey/share-html](https://github.com/lifeodyssey/share-html)
-- Workers fallback: [https://share-html.zhenjiazhou0127.workers.dev](https://share-html.zhenjiazhou0127.workers.dev)
 
 ## Project Docs
 
@@ -112,7 +111,7 @@ Share HTML is built to be discoverable and usable by AI agents, not just humans:
 
 - **`llms.txt`** — AI-readable site guide (also served from `/` when the request sends `Accept: text/markdown`).
 - **`openapi.json`** — machine-readable HTTP API description, including both visibility modes and the private unlock/cookie flow. The homepage HTML also embeds static content + JSON-LD so non-JS agents can read what the site is and how to call it.
-- **MCP machine endpoint** — [`https://share-html.zhenjiazhou0127.workers.dev/mcp`](https://share-html.zhenjiazhou0127.workers.dev/mcp) exposes `describe_share_html`, `get_public_share`, and `create_share`. It uses the same production Worker as the branded site while avoiding zone-level browser-bot policy on machine-to-machine traffic. The page exposes the same tools in-browser via WebMCP (`document.modelContext.registerTool()`).
+- **MCP endpoint** — [`https://sharehtml.dev/mcp`](https://sharehtml.dev/mcp) exposes `describe_share_html`, `get_public_share`, and `create_share`. The page exposes the same tools in-browser via WebMCP (`document.modelContext.registerTool()`).
 - **`/a2a`** — A2A 1.0 JSON-RPC endpoint with an implemented `describe_share_html` skill; its card intentionally advertises only that executable A2A capability.
 - **WebMCP `create_share`** lets an agent choose `public_unlisted` or `private_link`; **`access_private_share`** exchanges an access key for metadata plus the scoped metadata and preview grants. Both run through the normal HTTP API.
 - **MCP `create_share`** supports both `public_unlisted` and `private_link`. It runs through the **same anonymous rate limit and risk scanner** as the web upload — there is no bypass path, and private creation returns its key once.
@@ -131,9 +130,9 @@ The product now has four crawlable, first-party entry pages rather than relying 
 
 Only these pages and the homepage are submitted in `sitemap.xml`. Uploaded `/s/:slug` and `/v/:slug/` URLs remain noindex and are excluded from every discovery submission. Wrapper pages include a visible “Share your HTML” CTA; its `source=shared_preview` value is stored only in the existing `created` event metadata alongside `visibility`, which makes product-led activation measurable without adding a new tracking service.
 
-The canonical official MCP Registry identity is **`dev.zhenjia/share-html`**, authenticated by an Ed25519 public key published in `zhenjia.dev` DNS. Its descriptor is [`server.json`](./server.json), and its homepage link points agents to the live integration guide at `/agents`. The remote itself stays on the production `workers.dev` machine endpoint; human-facing pages and canonical URLs live on `sharehtml.dev`. This split prevents Free-plan Bot Fight Mode on the branded zone from rejecting legitimate data-center MCP clients.
+The canonical official MCP Registry identity is **`io.github.lifeodyssey/share-html`**, authenticated via GitHub OIDC (`github-oidc`). Its descriptor is [`server.json`](./server.json), its homepage link points agents to the live integration guide at `/agents`, and its remote endpoint is `https://sharehtml.dev/mcp`.
 
-The manual `Publish MCP Registry metadata` workflow verifies the live manifest and MCP tool list, publishes the branded identity with the `production` Environment secret `MCP_REGISTRY_PRIVATE_KEY`, verifies the exact Registry projection, and only then marks the legacy `io.github.lifeodyssey/share-html` identity as deprecated with a migration message. Registry versions cannot currently be unpublished, so the workflow is deliberately idempotent and requires typing `publish-dev-zhenjia` after the production endpoint has been deployed and verified. Never place the DNS authentication private key in the repository, Worker configuration, logs, or workflow artifacts.
+The manual `Publish MCP Registry metadata` workflow verifies the live manifest and MCP tool list on `https://sharehtml.dev`, authenticates with GitHub OIDC, publishes the Registry entry, and verifies the exact Registry projection (including `remotes`, `icons`, `status: "active"`, and `isLatest: true`). Registry versions cannot currently be unpublished, so the workflow is deliberately idempotent and requires typing `publish-sharehtml-mcp` after the production endpoint has been deployed and verified.
 
 IndexNow uses an explicit first-party allowlist rather than Cloudflare Crawler Hints, because this hostname also serves private and unlisted URLs:
 
@@ -215,8 +214,7 @@ npm run deploy
 
 The Worker is configured with:
 
-- Custom domains: `sharehtml.dev` (canonical app), `www.sharehtml.dev` (301 redirect), `v.sharehtml.dev` (isolated public preview), `sharehtml.zhenjia.dev` (legacy 301 redirect + non-breaking API/MCP/A2A/auth-hook passthrough)
-- Workers fallback: `share-html.zhenjiazhou0127.workers.dev`
+- Custom domains: `sharehtml.dev` (canonical app and MCP endpoint), `www.sharehtml.dev` (301 redirect), `v.sharehtml.dev` (isolated public preview), `sharehtml.zhenjia.dev` (legacy 301 redirect + non-breaking API/MCP/A2A/auth-hook passthrough); `workers.dev` and preview URLs are disabled
 - R2 bucket: `share-html-prod`
 
 The Worker is also the source of truth for `/robots.txt`. Keep Cloudflare's dashboard-level **Managed robots.txt** injection disabled for this hostname; otherwise Cloudflare prepends a second wildcard group and Content Signals policy ahead of the Worker response.
