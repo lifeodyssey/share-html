@@ -1,4 +1,4 @@
-import { MCP_ENDPOINT, SITE_ORIGIN, SUPABASE_AUTH_ISSUER } from "./constants.ts";
+import { MCP_ENDPOINT, MCP_SERVER_VERSION, SITE_ORIGIN, SUPABASE_AUTH_ISSUER } from "./constants.ts";
 import { INDEXABLE_PATHS } from "../shared/marketing.ts";
 
 export function robotsTxt(): string {
@@ -194,7 +194,7 @@ export function mcpServerCard() {
   return {
     serverInfo: {
       name: "Share HTML",
-      version: "0.1.0"
+      version: MCP_SERVER_VERSION
     },
     description: "Create public-unlisted or access-key-protected private previews and read public share metadata through MCP. Private creation returns the access key once.",
     url: MCP_ENDPOINT,
@@ -211,10 +211,10 @@ export function mcpServerCard() {
 export function mcpRegistryManifest() {
   return {
     $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-    name: "dev.zhenjia/share-html",
+    name: "io.github.lifeodyssey/share-html",
     title: "Share HTML",
     description: "Create sandboxed public-unlisted or access-key-protected HTML previews through a remote MCP server.",
-    version: "0.1.1",
+    version: MCP_SERVER_VERSION,
     repository: {
       url: "https://github.com/lifeodyssey/share-html",
       source: "github",

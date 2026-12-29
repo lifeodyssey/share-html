@@ -138,6 +138,31 @@ test("mcpTools: create_share requires html", () => {
   assert.deepEqual(found!.inputSchema.required, ["html"]);
 });
 
+test("mcpTools: preserves exact tool set and annotations", () => {
+  const tools = mcpTools();
+  assert.deepEqual(
+    tools.map((t) => t.name).sort(),
+    ["create_share", "describe_share_html", "get_public_share"]
+  );
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  assert.deepEqual(byName.get("describe_share_html")?.annotations, {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  });
+  assert.deepEqual(byName.get("get_public_share")?.annotations, {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+  });
+  assert.deepEqual(byName.get("create_share")?.annotations, {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+  });
+});
+
 test("mcpTools: all tools have name, description, inputSchema", () => {
   for (const tool of mcpTools()) {
     assert.ok(typeof tool.name === "string", `tool.name must be string, got ${typeof tool.name}`);
@@ -167,13 +192,14 @@ test("handleMcpMessage: initialize → capabilities.tools is object", async () =
   assert.ok(typeof capabilities.tools === "object");
 });
 
-test("handleMcpMessage: initialize → serverInfo.name is Share HTML", async () => {
+test("handleMcpMessage: initialize → serverInfo.name is Share HTML and version is 0.1.2", async () => {
   const msg = { jsonrpc: "2.0", id: 1, method: "initialize" };
   const res = await handleMcpMessage(msg, dummyRequest, dummyEnv, dummyCtx);
   assert.ok(res !== null);
   const result = (res!.result as Record<string, unknown>);
   const serverInfo = result.serverInfo as Record<string, unknown>;
   assert.equal(serverInfo.name, "Share HTML");
+  assert.equal(serverInfo.version, "0.1.2");
 });
 
 test("handleMcpMessage: tools/list → returns tools array", async () => {
