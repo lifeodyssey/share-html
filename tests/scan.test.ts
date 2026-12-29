@@ -200,6 +200,8 @@ test.each([
   ["abrupt dash comment <!--->", "<!--->"],
   ["non-raw <script.demo> tag", "<script.demo>hello</script.demo>"],
   ["non-raw <style.demo> tag", "<style.demo>body{}</style.demo>"],
+  ["open-only <script.demo> tag", "<script.demo>"],
+  ["open-only <style.demo> tag", "<style.demo>"],
 ])("scanHtml: banking credential form preceded by %s scores 100 / blocked", (_label, prefix) => {
   const html = [
     "<!doctype html><html><body>",
@@ -265,6 +267,39 @@ test.each([
   if (isUnquotedForm) {
     assert.ok(result.reasons.some((r) => r.code === "external_password_form"));
   }
+});
+
+// Ordinary store login mentioning payment providers in footer (no banking login, no external submission) -> clean.
+test("scanHtml: ordinary store login with PayPal in payment-acceptance footer stays clean", () => {
+  const html = [
+    "<!doctype html><html><head><title>Northwind Shop — Sign In</title></head><body>",
+    "<h1>Sign in to your store account</h1>",
+    '<form><input type="email" name="email"><input type="password" name="password"><button>Sign In</button></form>',
+    '<a href="#reset">Forgot password?</a>',
+    "<footer>We accept Visa, Mastercard and PayPal</footer>",
+    "</body></html>",
+  ].join("");
+  const result = scanHtml(html);
+
+  assert.equal(result.status, "clean");
+  assert.equal(result.lifecycle, "active");
+  assert.equal(result.score, 0);
+  assert.equal(result.reasons.find((r) => r.code === "bank_credential_phishing"), undefined);
+});
+
+// Financial brand inside <title>, <h1>, or <form> with a password input -> blocked.
+test.each([
+  ["brand in <title>", "<head><title>PayPal Sign In</title></head><body><form><input type='password' name='pw'><a href='#'>Forgot password?</a></form></body>"],
+  ["brand in <h1>", "<body><h1>Wells Fargo Sign In</h1><form><input type='password' name='pw'><a href='#'>Forgot password?</a></form></body>"],
+  ["brand inside <form>", "<body><form><p>Sign in to Citibank</p><input type='password' name='pw'><a href='#'>Forgot password?</a></form></body>"],
+])("scanHtml: financial credential impersonation (%s) is blocked", (_label, snippet) => {
+  const html = `<!doctype html><html>${snippet}</html>`;
+  const result = scanHtml(html);
+
+  assert.equal(result.status, "blocked");
+  assert.equal(result.lifecycle, "blocked");
+  assert.ok(result.reasons.some((r) => r.code === "bank_credential_phishing"));
+  assert.ok(result.reasons.some((r) => r.code === "credential_harvesting_portal"));
 });
 
 // Benign non-bank checkout prototype stays clean structurally (no bank impersonation, no external exfil),
@@ -341,6 +376,37 @@ test("scanHtml: gambling doorway triggers on SE-Asian betting script alone with 
 
   assert.equal(result.status, "suspicious");
   assert.ok(result.reasons.some((r) => r.code === "gambling_slot_doorway"));
+});
+
+// Benign Indonesian page with generic "Kunjungi situs" phrase and ordinary outbound link -> clean.
+test("scanHtml: benign Indonesian library page with Kunjungi situs and outbound link stays clean", () => {
+  const html = [
+    '<!doctype html><html lang="id"><head><title>Perpustakaan Kota</title></head><body>',
+    "<p>Kunjungi situs resmi kami untuk informasi lebih lanjut mengenai jam layanan perpustakaan.</p>",
+    '<a href="https://library.example.org">Library</a>',
+    "</body></html>",
+  ].join("");
+  const result = scanHtml(html);
+
+  assert.equal(result.status, "clean");
+  assert.equal(result.lifecycle, "active");
+  assert.equal(result.score, 0);
+});
+
+// Indonesian gambling doorway combining "Kunjungi situs" + genuine wagering keywords + outbound link -> blocked.
+test("scanHtml: Indonesian gambling doorway with Kunjungi situs and slot/wagering keywords is blocked", () => {
+  const html = [
+    '<!doctype html><html lang="id"><head><title>Panduan Slot Gacor</title></head><body>',
+    "<p>Daftar slot gacor dan bonus deposit harian. Kunjungi situs tujuan untuk bermain.</p>",
+    '<a href="https://promo-landing.example/go">Kunjungi situs</a>',
+    "</body></html>",
+  ].join("");
+  const result = scanHtml(html);
+
+  assert.equal(result.status, "blocked");
+  assert.equal(result.lifecycle, "blocked");
+  assert.ok(result.reasons.some((r) => r.code === "gambling_slot_doorway"));
+  assert.ok(result.reasons.some((r) => r.code === "gambling_promo_outbound"));
 });
 
 // Self-contained play-money game stays clean structurally (zero promotional outbound links),

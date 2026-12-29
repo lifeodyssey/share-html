@@ -20,6 +20,7 @@ type ParsedTagSignals = {
   hasExternalBaseHref: boolean;
   hasExternalIframe: boolean;
   outboundAnchorHosts: string[];
+  credentialScopeText: string;
 };
 
 const SUSPICIOUS_SCORE_THRESHOLD = 50;
@@ -98,7 +99,10 @@ const BANK_BRAND_PATTERN =
   /\b(?:commerce\s+bank|chase\s+bank|jpmorgan\s+chase|wells\s+fargo|bank\s+of\s+america|citibank|capital\s+one|u\.?s\.?\s+bank|pnc\s+bank|truist|td\s+bank|fifth\s+third|hsbc|barclays|santander|citizens\s+bank|huntington\s+bank|regions\s+bank|ally\s+bank|first\s+citizens|paypal|venmo|zelle)\b/i;
 
 const BANK_PORTAL_PATTERN =
-  /\b(?:online\s+banking|internet\s+banking|digital\s+banking|commercial\s+bank|sign\s+in\s+to\s+(?:online\s+banking|your\s+account)|secure\s+access\s+to\s+your\s+accounts)\b/i;
+  /\b(?:online\s+banking|internet\s+banking|digital\s+banking|commercial\s+bank|banking\s+(?:login|portal)|sign\s+in\s+to\s+(?:online|internet|digital|mobile)\s+banking|secure\s+access\s+to\s+your\s+(?:bank\s+)?accounts)\b/i;
+
+const PAYMENT_ACCEPTANCE_CLAUSE_PATTERN =
+  /\b(?:we\s+accept|accepted\s+payments?|payment\s+(?:methods?|options?)|pay\s+with)\b[^.!?\n]{0,120}/gi;
 
 const PORTAL_CREDENTIAL_CUES_PATTERN =
   /\b(?:forgot\s+password|enroll\s+now|routing\s+number|wire\s+transfer|account\s+verification|verify\s+your\s+identity|valid_password)\b/i;
@@ -107,10 +111,13 @@ const SCRIPT_EXFIL_PATTERN =
   /\bfetch\s*\(|\bXMLHttpRequest\b|\bnavigator\s*\.\s*sendBeacon\s*\(|\bwindow\s*\.\s*open\s*\(|\bnew\s+Image\s*\(|\b(?:window|parent|top|document)?\.?location(?:\.(?:href|replace|assign))?\s*(?:=|\()|api\.telegram\.org|discord(?:app)?\.com\/api\/webhooks|formspree\.io|emailjs/i;
 
 const GAMBLING_KEYWORDS_PATTERN =
-  /\b(?:slot\s+gacor|gacor|maxwin|judi\s+online|togel|rtp\s+live|scatter\s+hitam|usdt\s+casino|crypto\s+casino|casino\s+bonus|online\s+casino|live\s+casino|casino\s+games|play\s+poker\s+online|paid\s+spin|win\s+cap|[a-z]{3,16}bet\d{2,4})\b/i;
+  /\b(?:slot\s+gacor|gacor|maxwin|judi\s+online|judol|togel|rtp\s+live|scatter\s+hitam|bonus\s+deposit|daftar\s+slot|situs\s+slot|situs\s+judi|taruhan\s+online|usdt\s+casino|crypto\s+casino|casino\s+bonus|online\s+casino|live\s+casino|casino\s+games|play\s+poker\s+online|paid\s+spin|win\s+cap|[a-z]{3,16}bet\d{2,4})\b/i;
 
 const SEA_GAMBLING_SCRIPT_PATTERN =
-  /ភ្នាល់|បង្វិលបង់ប្រាក់|လောင်းကြေး|พนัน|เดิมพัน|หมุนเงินจริง|สล็อต|kunjungi\s+situs|panduan\s+akses/i;
+  /ភ្នាល់|បង្វិលបង់ប្រាក់|လောင်းကြေး|พนัน|เดิมพัน|หมุนเงินจริง|สล็อต/i;
+
+const INDONESIAN_PROMO_CTA_PATTERN =
+  /\b(?:kunjungi\s+situs|panduan\s+akses|buka\s+situs\s+tujuan|lanjutkan\s+ke\s+situs)\b/i;
 
 const GAMBLING_HOST_PATTERN =
   /(?:slot|casino|poker|judi|togel|gacor|bet\d*|wager|jackpot|spin|gambl|stake|gameplay|game\.)/i;
@@ -121,7 +128,9 @@ const APK_MOD_BAIT_PATTERN =
 const SEO_DOORWAY_TEMPLATE_PATTERN =
   /is a lightweight browser game page that opens straight in your phone or desktop browser|no app store,\s*no installer,\s*no account wall|load fast,\s*tap to play,\s*no install needed|<title>\s*bib-links\s*<\/title>/i;
 
-const INTERESTING_TAGS = new Set(["form", "input", "a", "base", "iframe"]);
+const INTERESTING_TAGS = new Set(["form", "input", "a", "base", "iframe", "img"]);
+const HEADING_TAGS = new Set(["h1", "h2", "h3"]);
+const MAX_CREDENTIAL_SCOPE_CHARS = 65_536;
 
 export function scanHtml(html: string, options: ScanOptions = {}): ScanResult {
   const reasons: RiskReason[] = [];
@@ -198,7 +207,8 @@ function detectBankPhishing(
   const hasCredentialField = tags.hasPasswordInput || (tags.hasForm && tags.hasCredentialInput);
   if (!hasCredentialField) return;
 
-  const hasBankTarget = BANK_BRAND_PATTERN.test(html) || BANK_PORTAL_PATTERN.test(html);
+  const scopedText = tags.credentialScopeText.replace(PAYMENT_ACCEPTANCE_CLAUSE_PATTERN, " ");
+  const hasBankTarget = BANK_BRAND_PATTERN.test(scopedText) || BANK_PORTAL_PATTERN.test(scopedText);
   if (!hasBankTarget) return;
 
   reasons.push({
@@ -234,7 +244,8 @@ function detectGamblingDoorway(
   });
 
   const hasGamblingHost = outboundAnchorHosts.some((host) => GAMBLING_HOST_PATTERN.test(host));
-  if (hasGamblingHost || (hasGamblingKeywords && hasSeaGamblingScript)) {
+  const hasIndonesianPromoCta = INDONESIAN_PROMO_CTA_PATTERN.test(html);
+  if (hasGamblingHost || (hasGamblingKeywords && (hasSeaGamblingScript || hasIndonesianPromoCta))) {
     reasons.push({
       code: "gambling_promo_outbound",
       weight: WEIGHT_GAMBLING_PROMO_LINK,
@@ -279,17 +290,58 @@ function scanHtmlTags(html: string): ParsedTagSignals {
     hasExternalBaseHref: false,
     hasExternalIframe: false,
     outboundAnchorHosts: [],
+    credentialScopeText: "",
   };
   const anchorHosts = new Set<string>();
+  const scopeChunks: string[] = [];
+  let scopeChars = 0;
+  let inTitle = false;
+  let headingDepth = 0;
+  let formDepth = 0;
+  let footerDepth = 0;
+
+  const appendScopeText = (text: string): void => {
+    if (scopeChars >= MAX_CREDENTIAL_SCOPE_CHARS || text.length === 0) return;
+    const remaining = MAX_CREDENTIAL_SCOPE_CHARS - scopeChars;
+    const slice = text.length <= remaining ? text : text.slice(0, remaining);
+    scopeChunks.push(slice);
+    scopeChars += slice.length;
+  };
+
+  const inCredentialBrandScope = (): boolean =>
+    inTitle || (footerDepth === 0 && (formDepth > 0 || headingDepth > 0));
+
   const len = html.length;
   let i = 0;
 
   while (i < len) {
     const lt = html.indexOf("<", i);
-    if (lt === -1) break;
+    if (lt === -1) {
+      if (inCredentialBrandScope()) appendScopeText(html.slice(i));
+      break;
+    }
+
+    if (lt > i && inCredentialBrandScope()) {
+      appendScopeText(html.slice(i, lt));
+    }
 
     if (html.startsWith("<!--", lt)) {
       i = skipHtmlComment(html, lt);
+      continue;
+    }
+
+    // Handle closing tags (</title>, </h1>-</h3>, </form>, </footer>) in O(N).
+    if (lt + 2 < len && html.charCodeAt(lt + 1) === 47 /* / */ && isAsciiLetter(html.charCodeAt(lt + 2))) {
+      let closePos = lt + 2;
+      while (closePos < len && !isTagNameTerminator(html.charCodeAt(closePos))) closePos += 1;
+      const closeName = html.slice(lt + 2, closePos).toLowerCase();
+      if (closeName === "title") inTitle = false;
+      else if (HEADING_TAGS.has(closeName) && headingDepth > 0) headingDepth -= 1;
+      else if (closeName === "form" && formDepth > 0) formDepth -= 1;
+      else if (closeName === "footer" && footerDepth > 0) footerDepth -= 1;
+      const gt = html.indexOf(">", closePos);
+      i = gt === -1 ? len : gt + 1;
+      if (inCredentialBrandScope()) appendScopeText(" ");
       continue;
     }
 
@@ -303,10 +355,33 @@ function scanHtmlTags(html: string): ParsedTagSignals {
     while (pos < len && !isTagNameTerminator(html.charCodeAt(pos))) pos += 1;
     const tagName = html.slice(nameStart, pos).toLowerCase();
 
-    if (tagName === "form") signals.hasForm = true;
-    const inspectAttrs = INTERESTING_TAGS.has(tagName);
+    if (tagName === "form") {
+      signals.hasForm = true;
+      formDepth += 1;
+      appendScopeText(" ");
+    } else if (tagName === "title") {
+      inTitle = true;
+      appendScopeText(" ");
+    } else if (HEADING_TAGS.has(tagName)) {
+      headingDepth += 1;
+      if (footerDepth === 0) appendScopeText(" ");
+    } else if (tagName === "footer") {
+      footerDepth += 1;
+    }
 
-    const parsed = parseTagAttributes(html, pos, tagName, inspectAttrs, signals, anchorHosts);
+    const inspectAttrs = INTERESTING_TAGS.has(tagName);
+    const captureLabelAttrs = formDepth > 0 || (headingDepth > 0 && footerDepth === 0);
+
+    const parsed = parseTagAttributes(
+      html,
+      pos,
+      tagName,
+      inspectAttrs,
+      captureLabelAttrs,
+      signals,
+      anchorHosts,
+      appendScopeText
+    );
     pos = parsed.nextPos;
 
     if (parsed.closedWithGt && (tagName === "script" || tagName === "style")) {
@@ -317,6 +392,7 @@ function scanHtmlTags(html: string): ParsedTagSignals {
   }
 
   signals.outboundAnchorHosts = Array.from(anchorHosts);
+  signals.credentialScopeText = scopeChunks.join("");
   return signals;
 }
 
@@ -356,8 +432,10 @@ function parseTagAttributes(
   startPos: number,
   tagName: string,
   inspectAttrs: boolean,
+  captureLabelAttrs: boolean,
   signals: ParsedTagSignals,
-  anchorHosts: Set<string>
+  anchorHosts: Set<string>,
+  appendScopeText: (text: string) => void
 ): { nextPos: number; closedWithGt: boolean } {
   const len = html.length;
   let pos = startPos;
@@ -389,7 +467,7 @@ function parseTagAttributes(
     pos = nextPos;
 
     if (inspectAttrs && value.length > 0) {
-      recordTagAttribute(tagName, attrName, value, signals, anchorHosts);
+      recordTagAttribute(tagName, attrName, value, captureLabelAttrs, signals, anchorHosts, appendScopeText);
     }
   }
 
@@ -420,9 +498,18 @@ function recordTagAttribute(
   tagName: string,
   attrName: string,
   value: string,
+  captureLabelAttrs: boolean,
   signals: ParsedTagSignals,
-  anchorHosts: Set<string>
+  anchorHosts: Set<string>,
+  appendScopeText: (text: string) => void
 ): void {
+  if (tagName === "img") {
+    if (captureLabelAttrs && (attrName === "alt" || attrName === "aria-label")) {
+      appendScopeText(` ${value.slice(0, 256)} `);
+    }
+    return;
+  }
+
   if (tagName === "input") {
     if (attrName === "type" && value.trim().toLowerCase() === "password") {
       signals.hasPasswordInput = true;
@@ -433,6 +520,9 @@ function recordTagAttribute(
       CREDENTIAL_ATTR_VALUE_PATTERN.test(value)
     ) {
       signals.hasCredentialInput = true;
+    }
+    if (captureLabelAttrs && (attrName === "placeholder" || attrName === "aria-label")) {
+      appendScopeText(` ${value.slice(0, 256)} `);
     }
     return;
   }
