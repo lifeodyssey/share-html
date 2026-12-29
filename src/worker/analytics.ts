@@ -6,7 +6,7 @@ export type AnalyticsEnv = {
   SUPABASE_REST_KEY: string;
   WORKER_API_SECRET: string;
 };
-export type Transport = "browser" | "http_api" | "mcp" | "webmcp";
+export type Transport = "browser" | "http_api" | "mcp" | "webmcp" | "a2a";
 export type Acquisition = { source?: string; medium?: string; campaign?: string; referrer_domain?: string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const token = /^[a-z0-9_-]{1,64}$/;
@@ -22,7 +22,7 @@ export function normalizeRoute(raw: unknown): string {
   const path = raw.split(/[?#]/, 1)[0];
   if (/^\/s\/[^/]+\/?$/.test(path)) return "/s/:slug";
   if (/^\/v\/[^/]+(?:\/.*)?$/.test(path)) return "/v/:slug";
-  if (path === "/" || path === "/mcp" || path === "/api/shares" || discoveryPaths.has(path) || marketingPageForPath(path)) return path;
+  if (path === "/" || path === "/mcp" || path === "/a2a" || path === "/api/shares" || discoveryPaths.has(path) || marketingPageForPath(path)) return path;
   return "other";
 }
 export function sanitizeAcquisition(input: unknown): Acquisition {
@@ -67,12 +67,14 @@ export function acquisitionCategory(a: Acquisition): string {
 }
 export type EventInput = {
   event_name: string; transport: Transport; route?: string; event_id?: string; session_id?: string;
-  acquisition?: Acquisition; status?: number; outcome?: string; legacy_source?: string;
+  acquisition?: Acquisition; omitReferer?: boolean; status?: number; outcome?: string; legacy_source?: string;
   mcp_method?: string; mcp_tool?: string; mcp_client?: string;
 };
 export function buildEvent(request: Request, input: EventInput) {
   let referrer_domain: string | undefined;
-  try { referrer_domain = new URL(request.headers.get("referer") ?? "").hostname; } catch { /* No referrer is unknown acquisition. */ }
+  if (!input.omitReferer) {
+    try { referrer_domain = new URL(request.headers.get("referer") ?? "").hostname; } catch { /* No referrer is unknown acquisition. */ }
+  }
   const acquisition = sanitizeAcquisition(input.acquisition ?? { referrer_domain });
   return {
     event_id: input.event_id ?? crypto.randomUUID(), event_name: input.event_name,

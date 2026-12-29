@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, test, expect, vi } from "vitest";
 import { acquisitionCategory, buildEvent, classifyActor, ingestBrowserEvent, normalizeRoute, parseUploadAnalytics, trackEvent } from "../src/worker/analytics.ts";
 const env = { ANALYTICS_ENABLED: "true", SUPABASE_URL: "https://db.example", SUPABASE_REST_KEY: "key", WORKER_API_SECRET: "secret" };
@@ -113,4 +114,73 @@ test("browser cannot override country using submitted telemetry fields",async()=
  Object.defineProperty(req,"cf",{value:{country:"TW"}});
  expect((await ingestBrowserEvent(req,env)).status).toBe(204);
  expect(JSON.parse(String(f.mock.calls[0][1]?.body)).payload.country_code).toBe("TW");
+});
+
+test("normalizeRoute preserves /a2a and strips query or fragment", () => {
+  expect(normalizeRoute("/a2a")).toBe("/a2a");
+  expect(normalizeRoute("/a2a?foo=bar#baz")).toBe("/a2a");
+});
+
+test("browser ingest rejects server-only a2a_request events", async () => {
+  const f = vi.spyOn(globalThis, "fetch");
+  expect((await ingestBrowserEvent(request({ ...valid, event: "a2a_request", transport: "a2a" }), env)).status).toBe(400);
+  expect(f).not.toHaveBeenCalled();
+});
+
+test("buildEvent omits Referer when omitReferer is true while preserving default Referer extraction", () => {
+  const req = new Request("https://app.example/a2a", {
+    headers: { referer: "https://alice-secret-token-98765.example/account?private=42" },
+  });
+  const omitted = buildEvent(req, { event_name: "a2a_request", transport: "a2a", omitReferer: true });
+  expect(omitted.acquisition).toEqual({});
+  expect(omitted.acquisition_category).toBe("direct_or_unknown");
+  expect(omitted.acquisition_evidence).toBe("referer_self_reported");
+  expect(JSON.stringify(omitted)).not.toContain("alice-secret-token-98765");
+
+  const kept = buildEvent(req, { event_name: "page_served", transport: "http_api" });
+  expect(kept.acquisition).toEqual({ referrer_domain: "alice-secret-token-98765.example" });
+});
+
+test("additive A2A analytics migration preserves all existing event names and transports atomically without touching RLS or functions", () => {
+  const sql = readFileSync(
+    new URL("../supabase/migrations/20261229000001_analytics_a2a.sql", import.meta.url),
+    "utf8"
+  );
+  const normalized = sql.replaceAll(/--.*$/gm, "").replaceAll(/\s+/g, " ").trim().toLowerCase();
+
+  expect(normalized.startsWith("begin; ")).toBe(true);
+  expect(normalized.endsWith(" commit;")).toBe(true);
+
+  const eventMatch = normalized.match(
+    /^begin;\s*alter table public\.analytics_events drop constraint analytics_events_event_name_check;\s*alter table public\.analytics_events add constraint analytics_events_event_name_check check\s*\(\s*event_name in \(([^)]+)\)\s*\);/
+  );
+  expect(eventMatch).not.toBeNull();
+  const eventNames = eventMatch![1].split(",").map((s) => s.trim().replace(/^'|'$/g, ""));
+  expect(eventNames).toEqual([
+    "page_view",
+    "upload_started",
+    "upload_failed",
+    "share_link_copied",
+    "share_created",
+    "share_create_failed",
+    "discovery_read",
+    "preview_served",
+    "mcp_initialize",
+    "mcp_request",
+    "page_served",
+    "webmcp_available",
+    "webmcp_registered",
+    "webmcp_call",
+    "webmcp_result",
+    "a2a_request",
+  ]);
+
+  const transportMatch = normalized.match(
+    /alter table public\.analytics_events drop constraint analytics_events_transport_check;\s*alter table public\.analytics_events add constraint analytics_events_transport_check check\s*\(\s*transport in \(([^)]+)\)\s*\);\s*commit;$/
+  );
+  expect(transportMatch).not.toBeNull();
+  const transports = transportMatch![1].split(",").map((s) => s.trim().replace(/^'|'$/g, ""));
+  expect(transports).toEqual(["browser", "http_api", "mcp", "webmcp", "a2a"]);
+
+  expect(normalized).not.toMatch(/\b(policy|grant|revoke|create\s+(or\s+replace\s+)?function|record_analytics_event|ingest_browser_analytics|maintain_analytics|cron)\b/);
 });
