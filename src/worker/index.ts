@@ -127,7 +127,7 @@ export default {
     }
 
     if (url.pathname === "/a2a") {
-      return await handleA2aRequest(request);
+      return await handleA2aRequest(request, env, ctx);
     }
 
     if (url.pathname === "/" && acceptsMarkdown(request)) {

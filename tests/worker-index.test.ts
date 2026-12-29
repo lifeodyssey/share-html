@@ -737,3 +737,45 @@ test("legacy sharehtml.zhenjia.dev POST /api/shares/:slug/access 308-redirects s
   assert.equal(previewResp.status, 200);
   assert.ok((await previewResp.text()).includes("Private Preview OK"));
 });
+
+test("worker fetch: POST /a2a forwards env and ctx and tracks a2a_request analytics", async () => {
+  const fetchSpy = vi.fn(async () => new Response("true"));
+  vi.stubGlobal("fetch", fetchSpy);
+
+  const env = { ...makeEnv(), ANALYTICS_ENABLED: "true" };
+  const jobs: Promise<unknown>[] = [];
+  const ctx = { waitUntil: (job: Promise<unknown>) => jobs.push(job) } as any;
+
+  const response = await worker.fetch(
+    new Request("https://sharehtml.dev/a2a", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "SendMessage",
+        params: {
+          message: {
+            role: "ROLE_USER",
+            messageId: "m-worker-1",
+            parts: [{ text: "hello" }],
+          },
+        },
+      }),
+    }),
+    env,
+    ctx
+  );
+  await Promise.all(jobs);
+
+  assert.equal(response.status, 200);
+  assert.equal(fetchSpy.mock.calls.length, 1);
+  const [, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+  const { payload } = JSON.parse(String(init?.body)) as { payload: Record<string, unknown> };
+  assert.equal(payload.event_name, "a2a_request");
+  assert.equal(payload.transport, "a2a");
+  assert.equal(payload.route, "/a2a");
+  assert.equal(payload.status, 200);
+  assert.equal(payload.outcome, "success");
+  assert.equal(payload.legacy_source, "a2a_send_message");
+});
