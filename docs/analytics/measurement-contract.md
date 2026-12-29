@@ -61,8 +61,8 @@ All four events require enabled first-party analytics, an enabled browser prefer
 
 | Event | Meaning | Required outcome/tool |
 | --- | --- | --- |
-| `webmcp_available` | Observed `navigator.modelContext.provideContext` capability | `success` available / `failure` absent; no tool |
-| `webmcp_registered` | Our `provideContext` call completed or rejected | `success` / `failure`; no tool |
+| `webmcp_available` | Observed `document.modelContext.registerTool` (or transitional `navigator.modelContext.registerTool`) capability | `success` available / `failure` absent; no tool |
+| `webmcp_registered` | Tool registration via `registerTool` succeeded for at least one tool (`success`) or failed for all tools (`failure`) without being aborted | `success` / `failure`; no tool |
 | `webmcp_call` | Our execute wrapper started, before local input validation | null outcome; allowlisted tool |
 | `webmcp_result` | Tool returned or threw, including local validation and network failures | `success` / `failure`; allowlisted tool |
 

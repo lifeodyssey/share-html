@@ -453,6 +453,8 @@ git commit -m "feat(mcp): add create_share tool (rate-limited + scanned)"
 
 **Files:** Modify: `index.html`(inline `navigator.modelContext.provideContext` 的 `tools` 数组)
 
+> **Superseded (historical doc)**: WebMCP registration now lives in `src/client/webmcp.ts` via `document.modelContext.registerTool()`.
+
 - [ ] **Step 1: 在 inline tools 数组追加 `create_share`**
 
 在 `index.html` 的 `tools: [ ... ]` 里、`get_public_share` 工具对象之后追加:
