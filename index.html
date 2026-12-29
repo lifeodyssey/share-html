@@ -98,12 +98,20 @@ curl -X POST https://sharehtml.dev/api/shares \
       <!-- share-html:fallback:end -->
     </div>
     <script type="module">
-      import { provideShareHtmlContext } from "/src/client/webmcp.ts";
+      import { registerShareHtmlTools } from "/src/client/webmcp.ts";
+      let cleanup = () => {};
+      const initWebMcp = () => {
+        cleanup = registerShareHtmlTools().cleanup;
+      };
       if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", () => { void provideShareHtmlContext(); }, { once: true });
+        document.addEventListener("DOMContentLoaded", initWebMcp, { once: true });
       } else {
-        void provideShareHtmlContext();
+        initWebMcp();
       }
+      window.addEventListener("pagehide", () => { cleanup(); });
+      window.addEventListener("pageshow", (event) => {
+        if (event.persisted) initWebMcp();
+      });
     </script>
     <script type="module" src="/src/client/main.tsx"></script>
   </body>
