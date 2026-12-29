@@ -395,7 +395,8 @@ test("index.html: homepage SEO is server-replaceable and complete without JavaSc
   assert.ok(html.includes("<!-- share-html:seo:end -->"));
   assert.ok(html.includes(`<link rel="canonical" href="${SITE_ORIGIN}/" />`));
   assert.ok(html.includes("<title>Share HTML — Upload and Share Sandboxed HTML Previews</title>"));
-  assert.ok(html.includes('property="og:image" content="https://sharehtml.zhenjia.dev/og.png"'));
+  assert.ok(html.includes('property="og:image" content="https://sharehtml.dev/og.png"'));
+  assert.ok(html.includes('"sameAs": ["https://github.com/lifeodyssey/share-html"]'));
   assert.ok(html.includes('name="twitter:card" content="summary_large_image"'));
   assert.ok(html.includes('"@type": "WebSite"'));
   assert.ok(html.includes('"@type": "WebApplication"'));

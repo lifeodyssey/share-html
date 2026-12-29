@@ -21,16 +21,18 @@ test("public IndexNow key file is exact and passes through the Worker without SP
     headers: { "content-type": "text/plain; charset=utf-8" },
   }));
   const env = { ASSETS: { fetch: assetsFetch } } as never;
-  const response = await worker.fetch(
-    new Request(`https://sharehtml.zhenjia.dev/${INDEXNOW_KEY}.txt`),
-    env,
-    { waitUntil: vi.fn() } as never
-  );
+  for (const origin of ["https://sharehtml.dev", "https://sharehtml.zhenjia.dev"]) {
+    const response = await worker.fetch(
+      new Request(`${origin}/${INDEXNOW_KEY}.txt`),
+      env,
+      { waitUntil: vi.fn() } as never
+    );
 
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
-  assert.equal(await response.text(), INDEXNOW_KEY);
-  assert.equal(assetsFetch.mock.calls.length, 1);
+    assert.equal(response.status, 200, origin);
+    assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8", origin);
+    assert.equal(await response.text(), INDEXNOW_KEY, origin);
+  }
+  assert.equal(assetsFetch.mock.calls.length, 2);
 });
 
 test("IndexNow allowlist stays identical to the first-party sitemap", () => {
@@ -38,23 +40,23 @@ test("IndexNow allowlist stays identical to the first-party sitemap", () => {
 });
 
 test("IndexNow payload cannot include share, preview, API, or cross-origin URLs", () => {
-  const payload = buildIndexNowPayload("https://sharehtml.zhenjia.dev", "test-key-1234");
-  assert.equal(payload.host, "sharehtml.zhenjia.dev");
-  assert.equal(payload.keyLocation, "https://sharehtml.zhenjia.dev/test-key-1234.txt");
-  assert.ok(payload.urlList.every((url) => url.startsWith("https://sharehtml.zhenjia.dev/")));
+  const payload = buildIndexNowPayload("https://sharehtml.dev", "test-key-1234");
+  assert.equal(payload.host, "sharehtml.dev");
+  assert.equal(payload.keyLocation, "https://sharehtml.dev/test-key-1234.txt");
+  assert.ok(payload.urlList.every((url) => url.startsWith("https://sharehtml.dev/")));
   assert.ok(payload.urlList.every((url) => !/\/(?:s|v|api)\//.test(new URL(url).pathname)));
 });
 
 test("IndexNow dry-run output redacts the key from every field", () => {
   const secret = "indexnow-secret-12345678";
   const printable = redactIndexNowPayload(
-    buildIndexNowPayload("https://sharehtml.zhenjia.dev", secret),
+    buildIndexNowPayload("https://sharehtml.dev", secret),
     true
   );
   const serialized = JSON.stringify(printable);
   assert.ok(!serialized.includes(secret));
   assert.equal(printable.key, "[configured]");
-  assert.equal(printable.keyLocation, "https://sharehtml.zhenjia.dev/[redacted].txt");
+  assert.equal(printable.keyLocation, "https://sharehtml.dev/[redacted].txt");
 });
 
 test("IndexNow verification waits for edge secret propagation without exposing the key", async () => {
@@ -62,7 +64,7 @@ test("IndexNow verification waits for edge secret propagation without exposing t
   const statuses = [404, 404, 200];
   const requested: string[] = [];
   const result = await waitForIndexNowKey({
-    keyLocation: `https://sharehtml.zhenjia.dev/${secret}.txt`,
+    keyLocation: `https://sharehtml.dev/${secret}.txt`,
     key: secret,
     attempts: 3,
     delayMs: 0,

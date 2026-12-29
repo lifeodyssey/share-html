@@ -20,6 +20,6 @@
   <text x="94" y="286" fill="#26322F" font-family="ui-rounded, 'Arial Rounded MT Bold', system-ui, sans-serif" font-size="66" font-weight="800">One HTML file.</text>
   <text x="94" y="370" fill="#26322F" font-family="ui-rounded, 'Arial Rounded MT Bold', system-ui, sans-serif" font-size="66" font-weight="800">One sandboxed link.</text>
   <text x="98" y="449" fill="#52625E" font-family="system-ui, sans-serif" font-size="30" font-weight="600">Public unlisted or access-key protected</text>
-  <rect x="96" y="506" width="422" height="56" rx="28" fill="#2D6241"/>
-  <text x="126" y="544" fill="#FFF8EB" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="24" font-weight="700">sharehtml.zhenjia.dev</text>
+  <rect x="96" y="506" width="290" height="56" rx="28" fill="#2D6241"/>
+  <text x="126" y="544" fill="#FFF8EB" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="24" font-weight="700">sharehtml.dev</text>
 </svg>

@@ -57,7 +57,7 @@ test("worker fetch: share SPA fallback does not expose homepage copy before Reac
   })));
   const env = makeEnv();
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/s/example"),
+    new Request("https://sharehtml.dev/s/example"),
     env,
     makeCtx()
   );
@@ -75,7 +75,7 @@ test("worker fetch: share SPA fallback does not expose homepage copy before Reac
 test("worker fetch: homepage SPA fallback keeps agent-readable static copy", async () => {
   const env = makeEnv();
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/"),
+    new Request("https://sharehtml.dev/"),
     env,
     makeCtx()
   );
@@ -96,7 +96,7 @@ test.each([
   ["/agents", "Give an agent HTML. Get back a shareable preview link.", "Share HTML for AI Agents"],
 ])("worker fetch: %s is crawlable with unique SSR content and metadata", async (path, heading, title) => {
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev" + path),
+    new Request("https://sharehtml.dev" + path),
     makeEnv(),
     makeCtx()
   );
@@ -107,14 +107,14 @@ test.each([
   const html = await response.text();
   assert.ok(html.includes(heading));
   assert.ok(html.includes("<title>" + title));
-  assert.ok(html.includes('rel="canonical" href="https://sharehtml.zhenjia.dev' + path + '"'));
+  assert.ok(html.includes('rel="canonical" href="https://sharehtml.dev' + path + '"'));
   assert.ok(html.includes('name="robots" content="index, follow, max-image-preview:large"'));
   assert.ok(!html.includes("Share HTML — upload one HTML file"));
 });
 
 test("worker fetch: serves downloadable example HTML without adding it to the index", async () => {
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/examples/status-dashboard.html"),
+    new Request("https://sharehtml.dev/examples/status-dashboard.html"),
     makeEnv(),
     makeCtx()
   );
@@ -126,7 +126,7 @@ test("worker fetch: serves downloadable example HTML without adding it to the in
 
 test("worker fetch: exposes and conditionally caches the standard A2A agent card", async () => {
   const first = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/.well-known/agent-card.json"),
+    new Request("https://sharehtml.dev/.well-known/agent-card.json"),
     makeEnv(),
     makeCtx()
   );
@@ -135,7 +135,7 @@ test("worker fetch: exposes and conditionally caches the standard A2A agent card
   assert.equal(etag, '"share-html-a2a-1.0.0"');
 
   const second = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/.well-known/agent-card.json", {
+    new Request("https://sharehtml.dev/.well-known/agent-card.json", {
       headers: { "if-none-match": etag ?? "" },
     }),
     makeEnv(),
@@ -150,7 +150,7 @@ test("worker fetch: exposes and conditionally caches the standard A2A agent card
     "*",
   ]) {
     const conditional = await worker.fetch(
-      new Request("https://sharehtml.zhenjia.dev/.well-known/agent-card.json", {
+      new Request("https://sharehtml.dev/.well-known/agent-card.json", {
         headers: { "if-none-match": ifNoneMatch },
       }),
       makeEnv(),
@@ -160,7 +160,7 @@ test("worker fetch: exposes and conditionally caches the standard A2A agent card
   }
 
   const changed = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/.well-known/agent-card.json", {
+    new Request("https://sharehtml.dev/.well-known/agent-card.json", {
       headers: { "if-none-match": 'W/"different"' },
     }),
     makeEnv(),
@@ -172,7 +172,7 @@ test("worker fetch: exposes and conditionally caches the standard A2A agent card
 test("worker fetch: serves the MCP Registry manifest and an env-bound IndexNow key", async () => {
   const env = { ...makeEnv(), INDEXNOW_KEY: "IndexNowKey-12345678" };
   const manifest = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/server.json"),
+    new Request("https://sharehtml.dev/server.json"),
     env,
     makeCtx()
   );
@@ -180,7 +180,7 @@ test("worker fetch: serves the MCP Registry manifest and an env-bound IndexNow k
   assert.equal((await manifest.json() as any).name, "dev.zhenjia/share-html");
 
   const key = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/IndexNowKey-12345678.txt"),
+    new Request("https://sharehtml.dev/IndexNowKey-12345678.txt"),
     env,
     makeCtx()
   );
@@ -206,7 +206,7 @@ test.each([
     headers: { "content-type": "application/json" },
   })));
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/s/private-example"),
+    new Request("https://sharehtml.dev/s/private-example"),
     makeEnv(),
     makeCtx()
   );
@@ -224,7 +224,7 @@ test("worker fetch: preview errors remain noindex with user-content signals", as
     headers: { "content-type": "application/json" },
   })));
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/v/missing-slug/"),
+    new Request("https://sharehtml.dev/v/missing-slug/"),
     makeEnv(),
     makeCtx()
   );
@@ -237,7 +237,7 @@ test("worker fetch: preview errors remain noindex with user-content signals", as
 test("worker fetch: unknown browser route is a real noindex 404", async () => {
   const env = makeEnv();
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/not-a-real-page"),
+    new Request("https://sharehtml.dev/not-a-real-page"),
     env,
     makeCtx()
   );
@@ -258,19 +258,19 @@ test("worker report aliases redirect once and canonical folder goes unchanged to
     return new Response("<!doctype html><title>Report</title>", { headers: { "content-type": "text/html" } });
   });
   for (const path of ["/report", "/report/0923", "/report/0923/index.html"]) {
-    const response = await worker.fetch(new Request("https://sharehtml.zhenjia.dev" + path), env, makeCtx());
+    const response = await worker.fetch(new Request("https://sharehtml.dev" + path), env, makeCtx());
     assert.equal(response.status, 302);
     assert.equal(response.headers.get("location"), "/report/0923/");
   }
-  const english = await worker.fetch(new Request("https://sharehtml.zhenjia.dev/report?lang=en"), env, makeCtx());
+  const english = await worker.fetch(new Request("https://sharehtml.dev/report?lang=en"), env, makeCtx());
   assert.equal(english.headers.get("location"), "/report/0923/?lang=en");
   assert.equal(env.ASSETS.fetch.mock.calls.length, 0);
-  const request = new Request("https://sharehtml.zhenjia.dev/report/0923/");
+  const request = new Request("https://sharehtml.dev/report/0923/");
   const response = await worker.fetch(request, env, makeCtx());
   assert.equal(response.status, 200);
   assert.equal(env.ASSETS.fetch.mock.calls[0][0], request);
   assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
-  assert.equal(response.headers.get("link"), '<https://sharehtml.zhenjia.dev/report/0923/>; rel="canonical"');
+  assert.equal(response.headers.get("link"), '<https://sharehtml.dev/report/0923/>; rel="canonical"');
 });
 
 test("worker report serves aggregate JSON but rejects missing-asset SPA HTML fallback", async () => {
@@ -278,10 +278,10 @@ test("worker report serves aggregate JSON but rejects missing-asset SPA HTML fal
   env.ASSETS.fetch = vi.fn(async (request: Request) => new URL(request.url).pathname.endsWith("data.json")
     ? new Response('{"count":2}', { headers: { "content-type": "application/json" } })
     : new Response(INDEX_HTML, { headers: { "content-type": "text/html" } }));
-  const json = await worker.fetch(new Request("https://sharehtml.zhenjia.dev/report/0923/data.json"), env, makeCtx());
+  const json = await worker.fetch(new Request("https://sharehtml.dev/report/0923/data.json"), env, makeCtx());
   assert.equal(json.status, 200);
   assert.deepEqual(await json.json(), { count: 2 });
-  const missing = await worker.fetch(new Request("https://sharehtml.zhenjia.dev/report/0923/missing.csv"), env, makeCtx());
+  const missing = await worker.fetch(new Request("https://sharehtml.dev/report/0923/missing.csv"), env, makeCtx());
   assert.equal(missing.status, 404);
 });
 
@@ -297,7 +297,7 @@ test.each(["/", "/agents", "/s/private-slug"])("page_served records successful H
   const env = { ...makeEnv(), ANALYTICS_ENABLED: "true" };
   const jobs: Promise<unknown>[] = [];
   const ctx = { waitUntil: (job: Promise<unknown>) => jobs.push(job) } as ExecutionContext;
-  const response = await worker.fetch(new Request("https://sharehtml.zhenjia.dev" + path, { headers: { "user-agent": "OAI-SearchBot" } }), env, ctx);
+  const response = await worker.fetch(new Request("https://sharehtml.dev" + path, { headers: { "user-agent": "OAI-SearchBot" } }), env, ctx);
   await Promise.all(jobs);
   assert.equal(response.status, 200);
   assert.equal(events.length, 1);
@@ -324,14 +324,252 @@ test("page_served excludes HEAD, errors, unknown routes and Markdown discovery",
   const env = { ...makeEnv(), ANALYTICS_ENABLED: "true" };
   const jobs: Promise<unknown>[] = [];
   const ctx = { waitUntil: (job: Promise<unknown>) => jobs.push(job) } as ExecutionContext;
-  for (const path of ["/", "/agents", "/s/missing"]) await worker.fetch(new Request("https://sharehtml.zhenjia.dev" + path, { method: "HEAD" }), env, ctx);
+  for (const path of ["/", "/agents", "/s/missing"]) await worker.fetch(new Request("https://sharehtml.dev" + path, { method: "HEAD" }), env, ctx);
   for (const path of ["/s/missing", "/not-a-page"]) {
-    const response = await worker.fetch(new Request("https://sharehtml.zhenjia.dev" + path), env, ctx);
+    const response = await worker.fetch(new Request("https://sharehtml.dev" + path), env, ctx);
     assert.equal(response.status, 404);
   }
   env.ASSETS.fetch = vi.fn(async () => new Response("<html>error</html>", { status: 500, headers: { "content-type": "text/html" } }));
-  assert.equal((await worker.fetch(new Request("https://sharehtml.zhenjia.dev/"), env, ctx)).status, 500);
-  await worker.fetch(new Request("https://sharehtml.zhenjia.dev/", { headers: { accept: "text/markdown" } }), env, ctx);
+  assert.equal((await worker.fetch(new Request("https://sharehtml.dev/"), env, ctx)).status, 500);
+  await worker.fetch(new Request("https://sharehtml.dev/", { headers: { accept: "text/markdown" } }), env, ctx);
   await Promise.all(jobs);
   assert.deepEqual(events.map(event => event.event_name), ["discovery_read"]);
+});
+
+// ---------------------------------------------------------------------------
+// Domain migration: sharehtml.zhenjia.dev, www.sharehtml.dev, v.sharehtml.dev, workers.dev
+// ---------------------------------------------------------------------------
+
+test("legacy sharehtml.zhenjia.dev 301-redirects user and discovery GET/HEAD paths 1-to-1 to sharehtml.dev", async () => {
+  const fetchSpy = vi.spyOn(globalThis, "fetch");
+  const env = makeEnv();
+
+  const cases: Array<[string, string, boolean]> = [
+    ["/", "https://sharehtml.dev/", false],
+    ["/html-preview", "https://sharehtml.dev/html-preview", false],
+    ["/private-html-sharing", "https://sharehtml.dev/private-html-sharing", false],
+    ["/examples", "https://sharehtml.dev/examples", false],
+    ["/agents", "https://sharehtml.dev/agents", false],
+    ["/s/abc?x=1", "https://sharehtml.dev/s/abc?x=1", true],
+    ["/v/abc/", "https://sharehtml.dev/v/abc/", true],
+    ["/sitemap.xml", "https://sharehtml.dev/sitemap.xml", false],
+    ["/llms.txt", "https://sharehtml.dev/llms.txt", false],
+    ["/openapi.json", "https://sharehtml.dev/openapi.json", false],
+    ["/.well-known/agent-card.json", "https://sharehtml.dev/.well-known/agent-card.json", false],
+    ["/report/0923/", "https://sharehtml.dev/report/0923/", false],
+  ];
+
+  for (const method of ["GET", "HEAD"] as const) {
+    for (const [path, expectedLocation, expectNoIndex] of cases) {
+      const response = await worker.fetch(
+        new Request(`https://sharehtml.zhenjia.dev${path}`, { method }),
+        env,
+        makeCtx()
+      );
+      assert.equal(response.status, 301, `${method} ${path}`);
+      assert.equal(response.headers.get("location"), expectedLocation, `${method} ${path}`);
+      assert.ok(!expectedLocation.includes("#"), "must not emit fragment");
+      if (expectNoIndex) {
+        assert.equal(
+          response.headers.get("x-robots-tag"),
+          "noindex, nofollow, noarchive, nosnippet, noimageindex",
+          `${method} ${path}`
+        );
+      }
+    }
+  }
+
+  // Crucially: /v/* on sharehtml.zhenjia.dev must NEVER touch R2, Supabase, or ASSETS.
+  assert.equal(fetchSpy.mock.calls.length, 0);
+  assert.equal(env.ASSETS.fetch.mock.calls.length, 0);
+});
+
+test("legacy sharehtml.zhenjia.dev serves /robots.txt directly with 200, Claude disallows, and sharehtml.dev sitemap", async () => {
+  const response = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/robots.txt"),
+    makeEnv(),
+    makeCtx()
+  );
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.ok(body.includes("Disallow: /s/"));
+  assert.ok(!body.includes("Disallow: /v/"), "/v/ must stay crawlable so engines see noindex");
+  assert.ok(body.includes("Sitemap: https://sharehtml.dev/sitemap.xml"));
+  for (const bot of ["ClaudeBot", "Claude-SearchBot", "Claude-User", "anthropic-ai", "Claude-Web"]) {
+    assert.match(body, new RegExp(`User-agent: ${bot}\\nDisallow: /`));
+  }
+});
+
+test("legacy sharehtml.zhenjia.dev does NOT 301 machine/API endpoints (/api/*, /mcp, /a2a, auth hook)", async () => {
+  const env = {
+    ...makeEnv(),
+    APP_ORIGIN: "https://sharehtml.dev",
+    PREVIEW_ORIGIN: "https://v.sharehtml.dev",
+  };
+
+  // POST /api/shares (without multipart body -> 422/500, NOT 301)
+  const form = new FormData();
+  const apiCreate = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/api/shares", { method: "POST", body: form }),
+    env,
+    makeCtx()
+  );
+  assert.notEqual(apiCreate.status, 301);
+  assert.equal(apiCreate.status, 422);
+
+  // GET /api/config -> 200 (NOT 301)
+  const apiConfig = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/api/config"),
+    env,
+    makeCtx()
+  );
+  assert.equal(apiConfig.status, 200);
+
+  // POST /api/auth/supabase/send-email -> 500 missing binding (NOT 301)
+  const authHook = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/api/auth/supabase/send-email", { method: "POST", body: "{}" }),
+    env,
+    makeCtx()
+  );
+  assert.notEqual(authHook.status, 301);
+  assert.equal(authHook.status, 500);
+
+  // POST /mcp -> 200 JSON-RPC (NOT 301)
+  const mcpRes = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    }),
+    env,
+    makeCtx()
+  );
+  assert.equal(mcpRes.status, 200);
+  assert.equal((await mcpRes.json() as any).result.serverInfo.name, "Share HTML");
+
+  // POST /a2a -> 200 JSON-RPC (NOT 301)
+  const a2aRes = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/a2a", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "SendMessage",
+        params: { message: { role: "ROLE_USER", messageId: "m1", parts: [{ text: "hi" }] } },
+      }),
+    }),
+    env,
+    makeCtx()
+  );
+  assert.equal(a2aRes.status, 200);
+});
+
+test("www.sharehtml.dev 301-redirects GET/HEAD 1-to-1 to sharehtml.dev", async () => {
+  const response = await worker.fetch(
+    new Request("https://www.sharehtml.dev/foo?bar=1"),
+    makeEnv(),
+    makeCtx()
+  );
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.get("location"), "https://sharehtml.dev/foo?bar=1");
+});
+
+test("v.sharehtml.dev serves /v/* previews and /robots.txt, and 301-redirects non-preview GET routes to sharehtml.dev", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("[]", {
+    headers: { "content-type": "application/json" },
+  })));
+  const env = {
+    ...makeEnv(),
+    APP_ORIGIN: "https://sharehtml.dev",
+    PREVIEW_ORIGIN: "https://v.sharehtml.dev",
+  };
+
+  const previewMissing = await worker.fetch(
+    new Request("https://v.sharehtml.dev/v/missing-slug/"),
+    env,
+    makeCtx()
+  );
+  assert.equal(previewMissing.status, 404);
+  assert.match(previewMissing.headers.get("content-security-policy") ?? "", /frame-ancestors 'self' https:\/\/sharehtml\.dev/);
+
+  const robots = await worker.fetch(
+    new Request("https://v.sharehtml.dev/robots.txt"),
+    env,
+    makeCtx()
+  );
+  assert.equal(robots.status, 200);
+
+  const rootRedirect = await worker.fetch(
+    new Request("https://v.sharehtml.dev/s/abc?x=1"),
+    env,
+    makeCtx()
+  );
+  assert.equal(rootRedirect.status, 301);
+  assert.equal(rootRedirect.headers.get("location"), "https://sharehtml.dev/s/abc?x=1");
+});
+
+test("workers.dev/mcp continues working identically and emits canonical https://sharehtml.dev share URLs", async () => {
+  const shareRow = {
+    id: "11111111-1111-4111-8111-111111111111",
+    slug: "McP1234567",
+    title: "MCP Demo",
+    entry_path: "index.html",
+    r2_prefix: "shares/11111111-1111-4111-8111-111111111111/",
+    size_bytes: 42,
+    content_hash: "abc",
+    visibility: "public_unlisted",
+    lifecycle_status: "active",
+    moderation_status: "clean",
+    risk_score: 0,
+    risk_reasons: [],
+    expires_at: null,
+    created_at: "2026-12-29T00:00:00.000Z",
+    deleted_at: null,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    if (method === "GET" && u.includes("slug=eq.")) return new Response("[]", { headers: { "content-type": "application/json" } });
+    if (method === "GET" && u.includes("creator_ip_hash")) return new Response("[]", { headers: { "content-type": "application/json" } });
+    if (method === "POST" && u.includes("shares?select=*")) return new Response(JSON.stringify([shareRow]), { headers: { "content-type": "application/json" } });
+    if (method === "POST" && u.includes("share_assets")) return new Response(JSON.stringify([{ id: "a1" }]), { headers: { "content-type": "application/json" } });
+    if (method === "PATCH") return new Response(JSON.stringify([shareRow]), { headers: { "content-type": "application/json" } });
+    if (method === "POST" && u.includes("share_events")) return new Response("[{}]", { headers: { "content-type": "application/json" } });
+    return new Response("[]", { headers: { "content-type": "application/json" } });
+  }));
+
+  const env = {
+    ...makeEnv(),
+    APP_ORIGIN: "https://sharehtml.dev",
+    PREVIEW_ORIGIN: "https://v.sharehtml.dev",
+    SHARE_ACCESS_PEPPER_V1: "pepper",
+    PREVIEW_GRANT_SIGNING_KEY_V1: "signing-key",
+    SHARE_HTML_BUCKET: { put: vi.fn(async () => {}), delete: vi.fn(async () => {}) },
+  };
+
+  const response = await worker.fetch(
+    new Request("https://share-html.zhenjiazhou0127.workers.dev/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", "mcp-protocol-version": "2025-11-25" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: {
+          name: "create_share",
+          arguments: { html: "<!doctype html><html><body>Hello MCP</body></html>", title: "MCP Demo" },
+        },
+      }),
+    }),
+    env,
+    makeCtx()
+  );
+
+  assert.equal(response.status, 200);
+  const rpc = await response.json() as any;
+  assert.equal(rpc.result.isError, false);
+  const created = JSON.parse(rpc.result.content[0].text);
+  assert.equal(created.share.share_url, "https://sharehtml.dev/s/McP1234567");
+  assert.equal(created.share.preview_url, "https://v.sharehtml.dev/v/McP1234567/");
 });

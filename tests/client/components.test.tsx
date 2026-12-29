@@ -709,7 +709,7 @@ describe("MarketingPageView", () => {
 
     await waitFor(() => expect(document.title).toBe("Share HTML for AI Agents — MCP, OpenAPI, A2A, and HTTP"));
     expect(document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href)
-      .toBe("https://sharehtml.zhenjia.dev/agents");
+      .toBe("https://sharehtml.dev/agents");
     expect(document.head.querySelector<HTMLMetaElement>('meta[name="robots"]')?.content)
       .toBe("index, follow, max-image-preview:large");
 
@@ -722,7 +722,7 @@ describe("MarketingPageView", () => {
 
     await waitFor(() => expect(document.title).toBe("Share HTML — Upload and Share Sandboxed HTML Previews"));
     expect(document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href)
-      .toBe("https://sharehtml.zhenjia.dev/");
+      .toBe("https://sharehtml.dev/");
     expect(document.head.querySelector<HTMLMetaElement>('meta[name="robots"]')?.content)
       .toBe("index, follow, max-image-preview:large");
     expect(document.head.querySelector('script[type="application/ld+json"]')?.textContent)

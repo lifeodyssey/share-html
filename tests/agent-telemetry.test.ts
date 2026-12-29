@@ -67,42 +67,47 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("edge blocks all five Claude/Anthropic user agents with 403 before any asset or network work", async () => {
+test("edge blocks all five Claude/Anthropic user agents with 403 on all domains before any asset or network work", async () => {
   captureEdgeLogs();
-  for (const ua of [...CLAUDE_UAS, "claudebot/2.0"]) {
-    for (const route of blockedRoutes) {
-      const assetsFetch = vi.fn();
-      const fetchSpy = vi.spyOn(globalThis, "fetch");
-      const response = await worker.fetch(
-        new Request("https://sharehtml.zhenjia.dev" + route, { headers: { "user-agent": ua } }),
-        makeEnv(assetsFetch),
-        makeCtx()
-      );
-      assert.equal(response.status, 403, `${ua} on ${route}`);
-      assert.equal(await response.text(), "Forbidden");
-      assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
-      assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
-      assert.equal(response.headers.get("cache-control"), "no-store");
-      assert.equal(assetsFetch.mock.calls.length, 0, `${ua} on ${route} must not hit assets`);
-      assert.equal(fetchSpy.mock.calls.length, 0, `${ua} on ${route} must not hit the network`);
-      fetchSpy.mockRestore();
+  for (const origin of ["https://sharehtml.dev", "https://sharehtml.zhenjia.dev", "https://v.sharehtml.dev"]) {
+    for (const ua of [...CLAUDE_UAS, "claudebot/2.0"]) {
+      for (const route of blockedRoutes) {
+        const assetsFetch = vi.fn();
+        const fetchSpy = vi.spyOn(globalThis, "fetch");
+        const response = await worker.fetch(
+          new Request(origin + route, { headers: { "user-agent": ua } }),
+          makeEnv(assetsFetch),
+          makeCtx()
+        );
+        assert.equal(response.status, 403, `${ua} on ${origin}${route}`);
+        assert.equal(await response.text(), "Forbidden");
+        assert.equal(response.headers.get("content-type"), "text/plain; charset=utf-8");
+        assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        assert.equal(assetsFetch.mock.calls.length, 0, `${ua} on ${origin}${route} must not hit assets`);
+        assert.equal(fetchSpy.mock.calls.length, 0, `${ua} on ${origin}${route} must not hit the network`);
+        fetchSpy.mockRestore();
+      }
     }
   }
 });
 
-test("Claude crawlers still receive robots.txt with all five disallow groups", async () => {
+test("Claude crawlers still receive robots.txt with all five disallow groups on canonical, legacy, and preview hosts", async () => {
   captureEdgeLogs();
-  for (const ua of CLAUDE_UAS) {
-    const response = await worker.fetch(
-      new Request("https://sharehtml.zhenjia.dev/robots.txt", { headers: { "user-agent": ua } }),
-      makeEnv(),
-      makeCtx()
-    );
-    assert.equal(response.status, 200, ua);
-    const body = await response.text();
-    assert.equal(body, robotsTxt());
-    for (const agent of ["ClaudeBot", "Claude-SearchBot", "Claude-User", "anthropic-ai", "Claude-Web"]) {
-      assert.match(body, new RegExp(`User-agent: ${agent}\\nDisallow: /`));
+  for (const origin of ["https://sharehtml.dev", "https://sharehtml.zhenjia.dev", "https://v.sharehtml.dev"]) {
+    for (const ua of CLAUDE_UAS) {
+      const response = await worker.fetch(
+        new Request(`${origin}/robots.txt`, { headers: { "user-agent": ua } }),
+        makeEnv(),
+        makeCtx()
+      );
+      assert.equal(response.status, 200, `${origin} ${ua}`);
+      const body = await response.text();
+      assert.equal(body, robotsTxt());
+      for (const agent of ["ClaudeBot", "Claude-SearchBot", "Claude-User", "anthropic-ai", "Claude-Web"]) {
+        assert.match(body, new RegExp(`User-agent: ${agent}\\nDisallow: /`));
+      }
+      assert.ok(body.includes("Sitemap: https://sharehtml.dev/sitemap.xml"));
     }
   }
 });
@@ -119,7 +124,7 @@ test.each([
     headers: { "content-type": "text/html; charset=utf-8" },
   }));
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/", { headers: { "user-agent": ua } }),
+    new Request("https://sharehtml.dev/", { headers: { "user-agent": ua } }),
     makeEnv(assetsFetch),
     makeCtx()
   );
@@ -130,7 +135,7 @@ test.each([
 test("edge structured log fires for Accept: text/markdown and discovery files", async () => {
   const logs = captureEdgeLogs();
   await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/", { headers: { "user-agent": CHROME_UA, accept: "text/markdown" } }),
+    new Request("https://sharehtml.dev/", { headers: { "user-agent": CHROME_UA, accept: "text/markdown" } }),
     makeEnv(),
     makeCtx()
   );
@@ -146,7 +151,7 @@ test("edge structured log fires for Accept: text/markdown and discovery files", 
   logs.entries.length = 0;
   for (const [route, expectedStatus] of [["/llms.txt", 200], ["/llms-full.txt", 404], ["/robots.txt", 200], ["/sitemap.xml", 200]] as const) {
     const response = await worker.fetch(
-      new Request("https://sharehtml.zhenjia.dev" + route, { headers: { "user-agent": CHROME_UA } }),
+      new Request("https://sharehtml.dev" + route, { headers: { "user-agent": CHROME_UA } }),
       makeEnv(),
       makeCtx()
     );
@@ -236,7 +241,7 @@ test.each([
 test("ordinary Chrome traffic stays silent in edge logs", async () => {
   const logs = captureEdgeLogs();
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/", { headers: { "user-agent": CHROME_UA, accept: "text/html" } }),
+    new Request("https://sharehtml.dev/", { headers: { "user-agent": CHROME_UA, accept: "text/html" } }),
     makeEnv(),
     makeCtx()
   );

@@ -119,7 +119,7 @@ test("worker serves root favicon.ico and apple-touch-icon.png from env.ASSETS as
     ["/favicon.ico", favicon, "image/vnd.microsoft.icon"],
     ["/apple-touch-icon.png", appleTouch, "image/png"],
   ] as const) {
-    const request = new Request(`https://sharehtml.zhenjia.dev${pathname}`);
+    const request = new Request(`https://sharehtml.dev${pathname}`);
     const response = await worker.fetch(request, env, makeCtx());
     assert.equal(response.status, 200, pathname);
     assert.equal(response.headers.get("content-type"), contentType, pathname);
@@ -144,7 +144,7 @@ test("worker does not rewrite missing icon requests to the SPA HTML shell", asyn
   } as unknown as WorkerEnv;
 
   const response = await worker.fetch(
-    new Request("https://sharehtml.zhenjia.dev/favicon.ico"),
+    new Request("https://sharehtml.dev/favicon.ico"),
     env,
     makeCtx()
   );

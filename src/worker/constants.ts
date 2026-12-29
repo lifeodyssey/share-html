@@ -1,6 +1,6 @@
-import { MCP_ENDPOINT, SITE_ORIGIN } from "../shared/origins.ts";
+import { MCP_ENDPOINT, PREVIEW_SITE_ORIGIN, SITE_ORIGIN } from "../shared/origins.ts";
 
-export { MCP_ENDPOINT, SITE_ORIGIN };
+export { MCP_ENDPOINT, PREVIEW_SITE_ORIGIN, SITE_ORIGIN };
 export const SUPABASE_AUTH_ISSUER = "https://hihvtuyweqxnsmqmegdt.supabase.co/auth/v1";
 export const FIRST_PARTY_CONTENT_SIGNAL = "search=yes, ai-input=yes, ai-train=no, use=reference";
 export const SUPABASE_REQUEST_TIMEOUT_MS = 5000;
@@ -48,7 +48,7 @@ Share HTML is a Cloudflare-hosted tool for uploading one self-contained HTML fil
 - Unlock private metadata: POST ${SITE_ORIGIN}/api/shares/{slug}/access
 - Rotate an owned private share key: POST ${SITE_ORIGIN}/api/shares/{id}/access-key
 - Share page: ${SITE_ORIGIN}/s/{slug}
-- Sandboxed preview: ${SITE_ORIGIN}/v/{slug}/
+- Sandboxed preview: ${PREVIEW_SITE_ORIGIN}/v/{slug}/ (private links render on ${SITE_ORIGIN}/v/{slug}/)
 - API catalog: ${SITE_ORIGIN}/.well-known/api-catalog
 - OpenAPI description: ${SITE_ORIGIN}/openapi.json
 - A2A service guide endpoint: POST ${SITE_ORIGIN}/a2a
@@ -94,7 +94,7 @@ Share HTML is a Cloudflare-hosted tool for uploading one self-contained HTML fil
 
 export const SHARE_HTML_SKILL = `---
 name: share-html
-description: Use this skill when uploading, inspecting, or citing Share HTML links from sharehtml.zhenjia.dev.
+description: Use this skill when uploading, inspecting, or citing Share HTML links from sharehtml.dev.
 ---
 
 # Share HTML

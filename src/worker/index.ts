@@ -8,6 +8,11 @@ import {
   parseSupabaseSendEmailPayload,
   verifyStandardWebhookSignature
 } from "./auth-email.ts";
+import {
+  LEGACY_SITE_HOST,
+  PREVIEW_SITE_HOST,
+  WWW_SITE_HOST,
+} from "../shared/origins.ts";
 import { LLMS_TXT, SHARE_HTML_SKILL, SITE_ORIGIN, USER_CONTENT_SIGNAL } from "./constants.ts";
 import {
   acceptsMarkdown,
@@ -93,6 +98,8 @@ export default {
     const url = new URL(request.url);
     logEdgeAgentSignal(request);
     if (blocksClaudeCrawler(request, url.pathname)) return claudeForbiddenResponse();
+    const hostRedirect = handleHostRouting(request, url, env);
+    if (hostRedirect) return hostRedirect;
     if (url.pathname === "/api/analytics/events") return ingestBrowserEvent(request, env);
     if (url.pathname === "/report" || url.pathname === "/report/" || url.pathname === "/report/0923" || url.pathname === "/report/0923/index.html") {
       if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
@@ -239,6 +246,57 @@ export default {
   }
 };
 
+const STATIC_INDEXNOW_KEY_PATH = "/3c83b82ef780d38aa4ac0c43116d705c.txt";
+const UNLISTED_NO_INDEX = "noindex, nofollow, noarchive, nosnippet, noimageindex";
+
+function handleHostRouting(request: Request, url: URL, env: Env): Response | null {
+  const host = url.hostname.toLowerCase();
+  const isGetOrHead = request.method === "GET" || request.method === "HEAD";
+
+  if (host === WWW_SITE_HOST) {
+    return isGetOrHead ? permanentRedirectResponse(url, env) : methodNotAllowed("GET, HEAD");
+  }
+
+  if (host === LEGACY_SITE_HOST) {
+    if (isLegacyPassthroughPath(url.pathname, env)) return null;
+    if (isGetOrHead) return permanentRedirectResponse(url, env);
+    return null;
+  }
+
+  if (host === PREVIEW_SITE_HOST) {
+    if (url.pathname === "/robots.txt" && isGetOrHead) return null;
+    if (url.pathname.startsWith("/v/")) return null;
+    return isGetOrHead ? permanentRedirectResponse(url, env) : methodNotAllowed("GET, HEAD");
+  }
+
+  return null;
+}
+
+function isLegacyPassthroughPath(pathname: string, env: Env): boolean {
+  if (pathname === "/robots.txt") return true;
+  if (pathname.startsWith("/api/")) return true;
+  if (pathname === "/mcp" || pathname === "/a2a") return true;
+  if (pathname === STATIC_INDEXNOW_KEY_PATH) return true;
+  const indexNowKey = env.INDEXNOW_KEY?.trim();
+  if (indexNowKey && /^[A-Za-z0-9-]{8,128}$/.test(indexNowKey) && pathname === `/${indexNowKey}.txt`) {
+    return true;
+  }
+  return false;
+}
+
+function permanentRedirectResponse(url: URL, env: Env): Response {
+  const targetOrigin = (env.APP_ORIGIN || SITE_ORIGIN).replace(/\/$/, "");
+  const location = `${targetOrigin}${url.pathname}${url.search}`;
+  const headers = new Headers({
+    location,
+    "cache-control": "public, max-age=3600",
+  });
+  if (url.pathname.startsWith("/s/") || url.pathname.startsWith("/v/")) {
+    headers.set("x-robots-tag", UNLISTED_NO_INDEX);
+  }
+  return new Response(null, { status: 301, headers });
+}
+
 function trackPageServed(response: Response, request: Request, env: Env, ctx: ExecutionContext): Response {
   if (request.method === "GET" && response.ok) {
     trackEvent(request, env, ctx, { event_name: "page_served", transport: "http_api", status: response.status, outcome: "success" });
@@ -381,7 +439,9 @@ function marketingSeoHtml(page: MarketingPage, rawOrigin: string): string {
     about: {
       "@type": "WebApplication",
       "@id": origin + "/#app",
+      url: origin + "/",
       name: "Share HTML",
+      sameAs: ["https://github.com/lifeodyssey/share-html"],
     },
   }).replace(/</g, "\\u003c");
   const title = escapeHtml(page.title);

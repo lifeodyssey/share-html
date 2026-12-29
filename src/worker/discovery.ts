@@ -271,7 +271,7 @@ export function agentSkillsIndex() {
       {
         name: "share-html",
         type: "skill-md",
-        description: "Use this skill when uploading, inspecting, or citing Share HTML links from sharehtml.zhenjia.dev.",
+        description: "Use this skill when uploading, inspecting, or citing Share HTML links from sharehtml.dev.",
         url: "/.well-known/agent-skills/share-html/SKILL.md"
       }
     ]

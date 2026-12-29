@@ -17,6 +17,18 @@
   },
   "routes": [
     {
+      "pattern": "sharehtml.dev",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.sharehtml.dev",
+      "custom_domain": true
+    },
+    {
+      "pattern": "v.sharehtml.dev",
+      "custom_domain": true
+    },
+    {
       "pattern": "sharehtml.zhenjia.dev",
       "custom_domain": true
     }
@@ -39,8 +51,8 @@
     "GA4_MEASUREMENT_ID": "G-8B4LL2C8L7",
     "SUPABASE_URL": "https://hihvtuyweqxnsmqmegdt.supabase.co",
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_O2svPHByfqE4UPnQPMrPRA_eowyAuET",
-    "APP_ORIGIN": "https://sharehtml.zhenjia.dev",
-    "PREVIEW_ORIGIN": "https://sharehtml.zhenjia.dev",
+    "APP_ORIGIN": "https://sharehtml.dev",
+    "PREVIEW_ORIGIN": "https://v.sharehtml.dev",
     "AUTH_EMAIL_FROM": "sharehtml@zhenjia.dev",
     "AUTH_EMAIL_FROM_NAME": "Share HTML",
     "MAX_ANON_HTML_BYTES": "1048576",
