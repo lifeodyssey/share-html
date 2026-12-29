@@ -180,7 +180,7 @@ export const MARKETING_PAGES: MarketingPage[] = [
         paragraphs: [
           "Send initialize first, then call tools/list or tools/call using the negotiated protocol version. No bearer token is needed for anonymous creation.",
         ],
-        code: "curl https://share-html.zhenjiazhou0127.workers.dev/mcp \\\n  -H 'content-type: application/json' \\\n  -H 'mcp-protocol-version: 2025-11-25' \\\n  --data '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}'",
+        code: `curl ${MCP_ENDPOINT} \\\n  -H 'content-type: application/json' \\\n  -H 'mcp-protocol-version: 2025-11-25' \\\n  --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`,
       },
       {
         title: "Choose the integration surface",

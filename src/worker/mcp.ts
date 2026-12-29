@@ -1,5 +1,5 @@
 import { trackEvent, record } from "./analytics.ts";
-import { LLMS_TXT } from "./constants.ts";
+import { LLMS_TXT, MCP_SERVER_VERSION } from "./constants.ts";
 import { getShareBySlug, toPublicShare } from "./db.ts";
 import { withDiscoveryHeaders } from "./http.ts";
 import { createShareRecord } from "./shares.ts";
@@ -113,7 +113,7 @@ export async function handleMcpMessage(message: unknown, request: Request, env: 
         return mcpResult(message.id, {
           protocolVersion: negotiatedProtocolVersion(message.params),
           capabilities: { tools: {} },
-          serverInfo: { name: "Share HTML", version: "0.1.1" }
+          serverInfo: { name: "Share HTML", version: MCP_SERVER_VERSION }
         });
       case "tools/list":
         return mcpResult(message.id, { tools: mcpTools() });
