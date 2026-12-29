@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 
+import { createShareAccessKey, CURRENT_SHARE_ACCESS_KEY_VERSION, hashShareAccessKey } from "../src/worker/share-access.ts";
 import worker from "../src/worker/index.ts";
 
 const INDEX_HTML = `<!doctype html>
@@ -132,11 +133,22 @@ test("worker fetch: exposes and conditionally caches the standard A2A agent card
   );
   const etag = first.headers.get("etag");
   assert.equal(first.status, 200);
-  assert.equal(etag, '"share-html-a2a-1.0.0"');
+  assert.ok(etag && /^"share-html-a2a-1\.0\.0-[0-9a-f]{8}"$/.test(etag), `unexpected content-derived etag: ${etag}`);
+  assert.notEqual(etag, '"share-html-a2a-1.0.0"', "etag must invalidate pre-migration static validator");
+
+  // Stale pre-migration ETag must NOT get 304 (e.g. cached clients on workers.dev).
+  const stale = await worker.fetch(
+    new Request("https://sharehtml.dev/.well-known/agent-card.json", {
+      headers: { "if-none-match": '"share-html-a2a-1.0.0"' },
+    }),
+    makeEnv(),
+    makeCtx()
+  );
+  assert.equal(stale.status, 200);
 
   const second = await worker.fetch(
     new Request("https://sharehtml.dev/.well-known/agent-card.json", {
-      headers: { "if-none-match": etag ?? "" },
+      headers: { "if-none-match": etag },
     }),
     makeEnv(),
     makeCtx()
@@ -145,8 +157,8 @@ test("worker fetch: exposes and conditionally caches the standard A2A agent card
   assert.equal(await second.text(), "");
 
   for (const ifNoneMatch of [
-    'W/"share-html-a2a-1.0.0"',
-    '"another-tag", W/"share-html-a2a-1.0.0"',
+    `W/${etag}`,
+    `"another-tag", W/${etag}`,
     "*",
   ]) {
     const conditional = await worker.fetch(
@@ -356,6 +368,9 @@ test("legacy sharehtml.zhenjia.dev 301-redirects user and discovery GET/HEAD pat
     ["/llms.txt", "https://sharehtml.dev/llms.txt", false],
     ["/openapi.json", "https://sharehtml.dev/openapi.json", false],
     ["/.well-known/agent-card.json", "https://sharehtml.dev/.well-known/agent-card.json", false],
+    ["/report", "https://sharehtml.dev/report/0923/", false],
+    ["/report/0923", "https://sharehtml.dev/report/0923/", false],
+    ["/report/0923?lang=en", "https://sharehtml.dev/report/0923/?lang=en", false],
     ["/report/0923/", "https://sharehtml.dev/report/0923/", false],
   ];
 
@@ -572,4 +587,141 @@ test("workers.dev/mcp continues working identically and emits canonical https://
   const created = JSON.parse(rpc.result.content[0].text);
   assert.equal(created.share.share_url, "https://sharehtml.dev/s/McP1234567");
   assert.equal(created.share.preview_url, "https://v.sharehtml.dev/v/McP1234567/");
+});
+
+test("legacy sharehtml.zhenjia.dev POST /api/shares/:slug/access 308-redirects so host-only preview cookie binds on sharehtml.dev", async () => {
+  const env = {
+    ...makeEnv(),
+    APP_ORIGIN: "https://sharehtml.dev",
+    PREVIEW_ORIGIN: "https://v.sharehtml.dev",
+    SHARE_ACCESS_PEPPER_V1: "pepper-secret-v1",
+    PREVIEW_GRANT_SIGNING_KEY_V1: "signing-secret-v1",
+    SHARE_HTML_BUCKET: {
+      get: vi.fn(async () => ({
+        body: "<!doctype html><html><body>Private Preview OK</body></html>",
+        httpMetadata: { contentType: "text/html; charset=utf-8" },
+      })),
+    },
+  };
+  const accessKey = createShareAccessKey();
+  const accessKeyHash = await hashShareAccessKey(accessKey, env);
+  const privateShareRow = {
+    id: "22222222-2222-4222-8222-222222222222",
+    slug: "privSlug99",
+    title: "Private Demo",
+    entry_path: "index.html",
+    r2_prefix: "shares/22222222-2222-4222-8222-222222222222/",
+    size_bytes: 58,
+    content_hash: "deadbeef",
+    visibility: "private_link",
+    access_key_hash: accessKeyHash,
+    access_key_version: CURRENT_SHARE_ACCESS_KEY_VERSION,
+    lifecycle_status: "active",
+    moderation_status: "clean",
+    risk_score: 0,
+    risk_reasons: [],
+    expires_at: null,
+    created_at: "2026-12-29T00:00:00.000Z",
+    deleted_at: null,
+  };
+
+  vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    if (method === "GET" && u.includes("slug=eq.privSlug99")) {
+      return new Response(JSON.stringify([privateShareRow]), { headers: { "content-type": "application/json" } });
+    }
+    if (method === "POST" && u.includes("share_events")) {
+      return new Response("[{}]", { headers: { "content-type": "application/json" } });
+    }
+    return new Response("[]", { headers: { "content-type": "application/json" } });
+  }));
+
+  // OPTIONS preflight on legacy access path stays 204 CORS.
+  const preflight = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/api/shares/privSlug99/access", {
+      method: "OPTIONS",
+      headers: { origin: "https://sharehtml.zhenjia.dev" },
+    }),
+    env,
+    makeCtx()
+  );
+  assert.equal(preflight.status, 204);
+
+  // Non-POST/OPTIONS on legacy access path stays 405.
+  const getAccess = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/api/shares/privSlug99/access", { method: "GET" }),
+    env,
+    makeCtx()
+  );
+  assert.equal(getAccess.status, 405);
+
+  // Step 1: POST to legacy domain -> 308 Permanent Redirect preserving method/body.
+  const payload = JSON.stringify({ accessKey });
+  const legacyResp = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/api/shares/privSlug99/access", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: payload,
+    }),
+    env,
+    makeCtx()
+  );
+  assert.equal(legacyResp.status, 308);
+  assert.equal(legacyResp.headers.get("location"), "https://sharehtml.dev/api/shares/privSlug99/access");
+  assert.equal(legacyResp.headers.get("cache-control"), "no-store");
+  assert.equal(legacyResp.headers.get("x-robots-tag"), "noindex, nofollow, noarchive, nosnippet, noimageindex");
+  assert.equal(legacyResp.headers.get("set-cookie"), null, "must not bind host-only cookie on legacy domain");
+
+  // Step 2: Client follows 308 with POST + same body to sharehtml.dev.
+  const canonicalUrl = legacyResp.headers.get("location")!;
+  const unlockResp = await worker.fetch(
+    new Request(canonicalUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: payload,
+    }),
+    env,
+    makeCtx()
+  );
+  assert.equal(unlockResp.status, 200);
+
+  // Simulate browser host-only cookie jar bound to unlockResp origin (sharehtml.dev).
+  const cookieJar = new Map<string, Array<{ name: string; value: string; path: string }>>();
+  const unlockHost = new URL(canonicalUrl).hostname;
+  const setCookies = unlockResp.headers.getSetCookie();
+  assert.ok(setCookies.length >= 2, "expected preview and metadata grant cookies");
+  for (const rawCookie of setCookies) {
+    const parts = rawCookie.split(";").map((part) => part.trim());
+    const eq = parts[0].indexOf("=");
+    const name = parts[0].slice(0, eq);
+    const value = parts[0].slice(eq + 1);
+    const pathPart = parts.find((part) => part.toLowerCase().startsWith("path="));
+    const path = pathPart ? pathPart.slice(5) : "/";
+    const list = cookieJar.get(unlockHost) ?? [];
+    list.push({ name, value, path });
+    cookieJar.set(unlockHost, list);
+  }
+
+  const unlockBody = await unlockResp.json() as { share: { preview_url: string } };
+  assert.equal(unlockBody.share.preview_url, "https://sharehtml.dev/v/privSlug99/");
+
+  // Step 3: Open returned share.preview_url with matching host-only cookies from jar -> 200!
+  const previewUrl = new URL(unlockBody.share.preview_url);
+  const matchingCookies = (cookieJar.get(previewUrl.hostname) ?? [])
+    .filter((c) => previewUrl.pathname.startsWith(c.path))
+    .map((c) => `${c.name}=${c.value}`)
+    .join("; ");
+  assert.ok(matchingCookies.includes("share_access_privSlug99="), "preview grant cookie must match preview_url host");
+
+  const previewResp = await worker.fetch(
+    new Request(previewUrl.toString(), {
+      method: "GET",
+      headers: { cookie: matchingCookies },
+    }),
+    env,
+    makeCtx()
+  );
+  assert.equal(previewResp.status, 200);
+  assert.ok((await previewResp.text()).includes("Private Preview OK"));
 });

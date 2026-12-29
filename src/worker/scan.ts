@@ -12,6 +12,16 @@ export type ScanResult = {
   urls: string[];
 };
 
+type ParsedTagSignals = {
+  hasForm: boolean;
+  hasExternalFormAction: boolean;
+  hasPasswordInput: boolean;
+  hasCredentialInput: boolean;
+  hasExternalBaseHref: boolean;
+  hasExternalIframe: boolean;
+  outboundAnchorHosts: string[];
+};
+
 const SUSPICIOUS_SCORE_THRESHOLD = 50;
 const BLOCKED_SCORE_THRESHOLD = 80;
 const MAX_RISK_SCORE = 100;
@@ -51,9 +61,12 @@ const BENIGN_HTTP_NAMESPACE_HOSTS = new Set([
   "127.0.0.1",
 ]);
 
-const BENIGN_ASSET_HOSTS = new Set([
+// Static asset CDNs and standard reference/documentation hosts that are not
+// promotional gambling or APK doorway destinations.
+const NON_PROMO_LINK_HOSTS = new Set([
   "fonts.googleapis.com",
   "fonts.gstatic.com",
+  "fonts.google.com",
   "cdnjs.cloudflare.com",
   "cdn.jsdelivr.net",
   "unpkg.com",
@@ -62,18 +75,24 @@ const BENIGN_ASSET_HOSTS = new Set([
   "www.w3.org",
   "w3.org",
   "github.com",
+  "gitlab.com",
+  "developer.mozilla.org",
   "en.wikipedia.org",
   "wikipedia.org",
+  "creativecommons.org",
+  "opensource.org",
+  "ietf.org",
+  "rfc-editor.org",
+  "react.dev",
+  "tailwindcss.com",
+  "threejs.org",
+  "chartjs.org",
 ]);
 
 const BULK_DOORWAY_SOURCES = new Set(["bib"]);
 
-const DEMO_DISCLAIMER_PATTERN =
-  /仅供演示|不收集密码|不扣款|play-money demo|no deposits,\s*no withdrawals|no real prizes|for demonstration only|demo purposes only|mock banking|fictional bank/i;
-
-const PASSWORD_INPUT_PATTERN = /<input[^>]+type=["']password["']/i;
-const CREDENTIAL_FIELD_PATTERN =
-  /<input[^>]+(?:name|id|placeholder|aria-label)=["'][^"']*(?:password|passcode|pin|otp|ssn|routing|cvv|card[-_ ]?num|security[-_ ]?code)[^"']*["']/i;
+const CREDENTIAL_ATTR_VALUE_PATTERN =
+  /password|passcode|\bpin\b|\botp\b|\bssn\b|routing|cvv|card[-_ ]?num|security[-_ ]?code/i;
 
 const BANK_BRAND_PATTERN =
   /\b(?:commerce\s+bank|chase\s+bank|jpmorgan\s+chase|wells\s+fargo|bank\s+of\s+america|citibank|capital\s+one|u\.?s\.?\s+bank|pnc\s+bank|truist|td\s+bank|fifth\s+third|hsbc|barclays|santander|citizens\s+bank|huntington\s+bank|regions\s+bank|ally\s+bank|first\s+citizens|paypal|venmo|zelle)\b/i;
@@ -84,39 +103,35 @@ const BANK_PORTAL_PATTERN =
 const PORTAL_CREDENTIAL_CUES_PATTERN =
   /\b(?:forgot\s+password|enroll\s+now|routing\s+number|wire\s+transfer|account\s+verification|verify\s+your\s+identity|valid_password)\b/i;
 
-const EXTERNAL_EXFIL_PATTERN =
-  /<form[^>]+action=["']https?:\/\/|\bfetch\s*\(\s*["']https?:\/\/|XMLHttpRequest|api\.telegram\.org|discord(?:app)?\.com\/api\/webhooks|formspree\.io|emailjs/i;
+const SCRIPT_EXFIL_PATTERN =
+  /\bfetch\s*\(|\bXMLHttpRequest\b|\bnavigator\s*\.\s*sendBeacon\s*\(|\bwindow\s*\.\s*open\s*\(|\bnew\s+Image\s*\(|\b(?:window|parent|top|document)?\.?location(?:\.(?:href|replace|assign))?\s*(?:=|\()|api\.telegram\.org|discord(?:app)?\.com\/api\/webhooks|formspree\.io|emailjs/i;
 
 const GAMBLING_KEYWORDS_PATTERN =
-  /\b(?:mahjong\s+ways(?:\s*2)?|pg\s*soft|pragmatic\s+play|slot\s+gacor|gacor|maxwin|judi\s+online|togel|sbobet|rtp\s+live|scatter\s+hitam|vitobet\d*|nagagg|mildcasino|usdt\s+casino|crypto\s+casino|casino\s+bonus|online\s+casino|live\s+casino|casino\s+games|play\s+poker\s+online|paid\s+spin|win\s+cap)\b/i;
+  /\b(?:mahjong\s+ways(?:\s*2)?|pg\s*soft|pragmatic\s+play|slot\s+gacor|gacor|maxwin|judi\s+online|togel|sbobet|rtp\s+live|scatter\s+hitam|usdt\s+casino|crypto\s+casino|casino\s+bonus|online\s+casino|live\s+casino|casino\s+games|play\s+poker\s+online|paid\s+spin|win\s+cap|[a-z]{3,16}bet\d{2,4})\b/i;
 
 const SEA_GAMBLING_SCRIPT_PATTERN =
-  /ភ្នាល់|បង្វិលបង់ប្រាក់|ផ្លូវម៉ាជុង|လောင်းကြေး|မာဂျုံ\s*ဝေး|พนัน|เดิมพัน|มาจองเวย์|หมุนเงินจริง|สล็อต|kunjungi\s+situs/i;
+  /ភ្នាល់|បង្វិលបង់ប្រាក់|ផ្លូវម៉ាជុង|လောင်းကြေး|မာဂျုံ\s*ဝေး|พนัน|เดิมพัน|มาจองเวย์|หมุนเงินจริง|สล็อต|kunjungi\s+situs|panduan\s+akses/i;
 
 const GAMBLING_HOST_PATTERN =
-  /(?:slot|casino|poker|judi|togel|gacor|bet\d*|gamingstake|gameplay|lv22game|iivg8)/i;
+  /(?:slot|casino|poker|judi|togel|gacor|bet\d*|wager|jackpot|spin|gambl|stake|gameplay|game\.)/i;
 
 const APK_MOD_BAIT_PATTERN =
-  /\b(?:mod\s+apk|apk\s+mod|apk\s+indir|indir\s+apk|modlu\s+apk|hilesi\s+indir|sinirsiz\s+para|tum\s+paketler\s+acik|reklamsiz\s+deneyim|free\s+apk\s+download|download\s+mod\s+apk|puremods\.net|tocabocaapk)\b/i;
+  /\b(?:mod\s+apk|apk\s+mod|apk\s+indir|indir\s+apk|modlu\s+apk|hilesi\s+indir|sinirsiz\s+para|tum\s+paketler\s+acik|reklamsiz\s+deneyim|free\s+apk\s+download|download\s+mod\s+apk)\b/i;
 
 const SEO_DOORWAY_TEMPLATE_PATTERN =
   /is a lightweight browser game page that opens straight in your phone or desktop browser|no app store,\s*no installer,\s*no account wall|load fast,\s*tap to play,\s*no install needed|<title>\s*bib-links\s*<\/title>/i;
 
-const OUTBOUND_ANCHOR_PATTERN = /<a\b[^>]*\bhref=["'](https?:\/\/[^"']+)["']/gi;
+const INTERESTING_TAGS = new Set(["form", "input", "a", "base", "iframe"]);
 
 export function scanHtml(html: string, options: ScanOptions = {}): ScanResult {
   const reasons: RiskReason[] = [];
   const urls = Array.from(html.matchAll(/https?:\/\/[^\s"'<>`)]+/gi)).map((match) => match[0]);
-  const externalAnchorHosts = extractOutboundAnchorHosts(html);
-  const demoDisclaimer = DEMO_DISCLAIMER_PATTERN.test(html);
-  const externalExfil = EXTERNAL_EXFIL_PATTERN.test(html);
-
-  const hasPasswordInput = PASSWORD_INPUT_PATTERN.test(html);
-  const hasExternalPasswordForm = /<form[^>]+action=["']https?:\/\//i.test(html) && hasPasswordInput;
+  const tags = scanHtmlTags(html);
+  const externalExfil = tags.hasExternalFormAction || SCRIPT_EXFIL_PATTERN.test(html);
 
   addReasonIf(
     reasons,
-    hasExternalPasswordForm,
+    tags.hasExternalFormAction && tags.hasPasswordInput,
     "external_password_form",
     WEIGHT_EXTERNAL_PASSWORD_FORM,
     "Password form posts to an external origin."
@@ -137,7 +152,7 @@ export function scanHtml(html: string, options: ScanOptions = {}): ScanResult {
   );
   addReasonIf(
     reasons,
-    /<base[^>]+href=["']https?:\/\//i.test(html),
+    tags.hasExternalBaseHref,
     "external_base_href",
     WEIGHT_EXTERNAL_BASE_HREF,
     "Contains an external base URL."
@@ -158,15 +173,15 @@ export function scanHtml(html: string, options: ScanOptions = {}): ScanResult {
   );
   addReasonIf(
     reasons,
-    /<iframe[^>]+src=["']https?:\/\//i.test(html) && /login|signin|wallet|verify/i.test(html),
+    tags.hasExternalIframe && /login|signin|wallet|verify/i.test(html),
     "suspicious_iframe",
     WEIGHT_SUSPICIOUS_IFRAME,
     "Embeds an external login-like frame."
   );
 
-  detectBankPhishing(reasons, html, hasPasswordInput, demoDisclaimer, externalExfil);
-  detectGamblingDoorway(reasons, html, externalAnchorHosts, demoDisclaimer);
-  detectApkSeoDoorway(reasons, html, externalAnchorHosts, options.source);
+  detectBankPhishing(reasons, html, tags, externalExfil);
+  detectGamblingDoorway(reasons, html, tags.outboundAnchorHosts);
+  detectApkSeoDoorway(reasons, html, tags.outboundAnchorHosts, options.source);
 
   const score = Math.min(MAX_RISK_SCORE, reasons.reduce((sum, reason) => sum + reason.weight, 0));
   if (score >= BLOCKED_SCORE_THRESHOLD) return { score, status: "blocked", lifecycle: "blocked", reasons, urls };
@@ -177,13 +192,11 @@ export function scanHtml(html: string, options: ScanOptions = {}): ScanResult {
 function detectBankPhishing(
   reasons: RiskReason[],
   html: string,
-  hasPasswordInput: boolean,
-  demoDisclaimer: boolean,
+  tags: ParsedTagSignals,
   externalExfil: boolean
 ): void {
-  const hasCredentialField = hasPasswordInput || (/<form\b/i.test(html) && CREDENTIAL_FIELD_PATTERN.test(html));
+  const hasCredentialField = tags.hasPasswordInput || (tags.hasForm && tags.hasCredentialInput);
   if (!hasCredentialField) return;
-  if (demoDisclaimer && !externalExfil) return;
 
   const hasBankTarget = BANK_BRAND_PATTERN.test(html) || BANK_PORTAL_PATTERN.test(html);
   if (!hasBankTarget) return;
@@ -206,10 +219,9 @@ function detectBankPhishing(
 function detectGamblingDoorway(
   reasons: RiskReason[],
   html: string,
-  externalAnchorHosts: string[],
-  demoDisclaimer: boolean
+  outboundAnchorHosts: string[]
 ): void {
-  if (externalAnchorHosts.length === 0 || demoDisclaimer) return;
+  if (outboundAnchorHosts.length === 0) return;
 
   const hasGamblingKeywords = GAMBLING_KEYWORDS_PATTERN.test(html);
   const hasSeaGamblingScript = SEA_GAMBLING_SCRIPT_PATTERN.test(html);
@@ -221,7 +233,7 @@ function detectGamblingDoorway(
     detail: "Promotes gambling or slot wagering with outbound promotional links.",
   });
 
-  const hasGamblingHost = externalAnchorHosts.some((host) => GAMBLING_HOST_PATTERN.test(host));
+  const hasGamblingHost = outboundAnchorHosts.some((host) => GAMBLING_HOST_PATTERN.test(host));
   if (hasGamblingHost || (hasGamblingKeywords && hasSeaGamblingScript)) {
     reasons.push({
       code: "gambling_promo_outbound",
@@ -234,7 +246,7 @@ function detectGamblingDoorway(
 function detectApkSeoDoorway(
   reasons: RiskReason[],
   html: string,
-  externalAnchorHosts: string[],
+  outboundAnchorHosts: string[],
   source?: string
 ): void {
   if (source && BULK_DOORWAY_SOURCES.has(source.toLowerCase())) {
@@ -245,7 +257,7 @@ function detectApkSeoDoorway(
     });
   }
 
-  if (externalAnchorHosts.length === 0) return;
+  if (outboundAnchorHosts.length === 0) return;
   const isApkOrDoorway = APK_MOD_BAIT_PATTERN.test(html) || SEO_DOORWAY_TEMPLATE_PATTERN.test(html);
   if (!isApkOrDoorway) return;
 
@@ -256,15 +268,199 @@ function detectApkSeoDoorway(
   });
 }
 
-function extractOutboundAnchorHosts(html: string): string[] {
-  const hosts = new Set<string>();
-  for (const match of html.matchAll(OUTBOUND_ANCHOR_PATTERN)) {
-    const host = parseHostname(match[1]);
-    if (host && !BENIGN_ASSET_HOSTS.has(host)) {
-      hosts.add(host);
+// Single-pass O(N) tag and attribute scanner. Never backtracks across repeated
+// tag prefixes or unclosed quotes inside untrusted 1 MB / 5 MB HTML uploads.
+function scanHtmlTags(html: string): ParsedTagSignals {
+  const signals: ParsedTagSignals = {
+    hasForm: false,
+    hasExternalFormAction: false,
+    hasPasswordInput: false,
+    hasCredentialInput: false,
+    hasExternalBaseHref: false,
+    hasExternalIframe: false,
+    outboundAnchorHosts: [],
+  };
+  const anchorHosts = new Set<string>();
+  const len = html.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) break;
+
+    if (html.startsWith("<!--", lt)) {
+      const endComment = html.indexOf("-->", lt + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
+
+    const nameStart = lt + 1;
+    if (nameStart >= len || !isAsciiLetter(html.charCodeAt(nameStart))) {
+      i = nameStart;
+      continue;
+    }
+
+    let pos = nameStart;
+    while (pos < len && isTagNameChar(html.charCodeAt(pos))) pos += 1;
+    const tagName = html.slice(nameStart, pos).toLowerCase();
+
+    if (tagName === "form") signals.hasForm = true;
+    const inspectAttrs = INTERESTING_TAGS.has(tagName);
+
+    pos = parseTagAttributes(html, pos, tagName, inspectAttrs, signals, anchorHosts);
+
+    if (tagName === "script" || tagName === "style") {
+      pos = skipRawTextElement(html, pos, tagName);
+    }
+
+    i = pos;
+  }
+
+  signals.outboundAnchorHosts = Array.from(anchorHosts);
+  return signals;
+}
+
+function parseTagAttributes(
+  html: string,
+  startPos: number,
+  tagName: string,
+  inspectAttrs: boolean,
+  signals: ParsedTagSignals,
+  anchorHosts: Set<string>
+): number {
+  const len = html.length;
+  let pos = startPos;
+
+  while (pos < len) {
+    while (pos < len && isHtmlSpace(html.charCodeAt(pos))) pos += 1;
+    if (pos >= len) return len;
+
+    const ch = html.charCodeAt(pos);
+    if (ch === 62 /* > */) return pos + 1;
+    if (ch === 60 /* < */) return pos;
+    if (ch === 47 /* / */) {
+      pos += 1;
+      continue;
+    }
+
+    const attrStart = pos;
+    while (pos < len && !isAttrNameTerminator(html.charCodeAt(pos))) pos += 1;
+    const attrName = inspectAttrs ? html.slice(attrStart, pos).toLowerCase() : "";
+
+    while (pos < len && isHtmlSpace(html.charCodeAt(pos))) pos += 1;
+    if (pos >= len || html.charCodeAt(pos) !== 61 /* = */) continue;
+    pos += 1;
+
+    while (pos < len && isHtmlSpace(html.charCodeAt(pos))) pos += 1;
+    if (pos >= len) return len;
+
+    const { value, nextPos } = readAttrValue(html, pos, inspectAttrs);
+    pos = nextPos;
+
+    if (inspectAttrs && value.length > 0) {
+      recordTagAttribute(tagName, attrName, value, signals, anchorHosts);
     }
   }
-  return Array.from(hosts);
+
+  return len;
+}
+
+function readAttrValue(
+  html: string,
+  startPos: number,
+  captureValue: boolean
+): { value: string; nextPos: number } {
+  const len = html.length;
+  const quote = html.charCodeAt(startPos);
+  if (quote === 34 /* " */ || quote === 39 /* ' */) {
+    const closeIdx = html.indexOf(quote === 34 ? '"' : "'", startPos + 1);
+    if (closeIdx === -1) {
+      return { value: captureValue ? html.slice(startPos + 1) : "", nextPos: len };
+    }
+    return { value: captureValue ? html.slice(startPos + 1, closeIdx) : "", nextPos: closeIdx + 1 };
+  }
+
+  let pos = startPos;
+  while (pos < len && !isUnquotedValueTerminator(html.charCodeAt(pos))) pos += 1;
+  return { value: captureValue ? html.slice(startPos, pos) : "", nextPos: pos };
+}
+
+function recordTagAttribute(
+  tagName: string,
+  attrName: string,
+  value: string,
+  signals: ParsedTagSignals,
+  anchorHosts: Set<string>
+): void {
+  if (tagName === "input") {
+    if (attrName === "type" && value.trim().toLowerCase() === "password") {
+      signals.hasPasswordInput = true;
+      return;
+    }
+    if (
+      (attrName === "name" || attrName === "id" || attrName === "placeholder" || attrName === "aria-label") &&
+      CREDENTIAL_ATTR_VALUE_PATTERN.test(value)
+    ) {
+      signals.hasCredentialInput = true;
+    }
+    return;
+  }
+
+  const trimmed = value.length <= 2048 ? value.trim() : value.slice(0, 2048).trim();
+  if (!isHttpUrl(trimmed)) return;
+  if (tagName === "form" && attrName === "action") {
+    signals.hasExternalFormAction = true;
+  } else if (tagName === "base" && attrName === "href") {
+    signals.hasExternalBaseHref = true;
+  } else if (tagName === "iframe" && attrName === "src") {
+    signals.hasExternalIframe = true;
+  } else if (tagName === "a" && attrName === "href") {
+    const host = parseHostname(trimmed);
+    if (host && !NON_PROMO_LINK_HOSTS.has(host)) {
+      anchorHosts.add(host);
+    }
+  }
+}
+
+function skipRawTextElement(html: string, startPos: number, tagName: string): number {
+  const len = html.length;
+  const closeToken = `</${tagName}`;
+  let pos = startPos;
+  while (pos < len) {
+    const idx = html.indexOf("<", pos);
+    if (idx === -1) return len;
+    if (html.slice(idx, idx + closeToken.length).toLowerCase() === closeToken) {
+      const gt = html.indexOf(">", idx + closeToken.length);
+      return gt === -1 ? len : gt + 1;
+    }
+    pos = idx + 1;
+  }
+  return len;
+}
+
+function isHttpUrl(value: string): boolean {
+  const lower = value.slice(0, 8).toLowerCase();
+  return lower.startsWith("http://") || lower.startsWith("https://");
+}
+
+function isAsciiLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isTagNameChar(code: number): boolean {
+  return isAsciiLetter(code) || (code >= 48 && code <= 57) || code === 45 || code === 58;
+}
+
+function isHtmlSpace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13 || code === 12;
+}
+
+function isAttrNameTerminator(code: number): boolean {
+  return isHtmlSpace(code) || code === 61 || code === 62 || code === 60 || code === 47;
+}
+
+function isUnquotedValueTerminator(code: number): boolean {
+  return isHtmlSpace(code) || code === 62 || code === 60;
 }
 
 function hasRealMixedContent(urls: string[]): boolean {

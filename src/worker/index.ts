@@ -101,11 +101,10 @@ export default {
     const hostRedirect = handleHostRouting(request, url, env);
     if (hostRedirect) return hostRedirect;
     if (url.pathname === "/api/analytics/events") return ingestBrowserEvent(request, env);
-    if (url.pathname === "/report" || url.pathname === "/report/" || url.pathname === "/report/0923" || url.pathname === "/report/0923/index.html") {
+    const reportAliasTarget = canonicalReportRedirectPath(url);
+    if (reportAliasTarget) {
       if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
-      const language = url.searchParams.get("lang");
-      const location = "/report/0923/" + (language === "en" || language === "zh" ? `?lang=${language}` : "");
-      return new Response(null, { status: 302, headers: { location, "x-robots-tag": "noindex, nofollow" } });
+      return new Response(null, { status: 302, headers: { location: reportAliasTarget, "x-robots-tag": "noindex, nofollow" } });
     }
     if (url.pathname.startsWith("/report/0923/")) {
       if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
@@ -248,6 +247,7 @@ export default {
 
 const STATIC_INDEXNOW_KEY_PATH = "/3c83b82ef780d38aa4ac0c43116d705c.txt";
 const UNLISTED_NO_INDEX = "noindex, nofollow, noarchive, nosnippet, noimageindex";
+const LEGACY_SHARE_ACCESS_PATH = /^\/api\/shares\/[^/]+\/access$/;
 
 function handleHostRouting(request: Request, url: URL, env: Env): Response | null {
   const host = url.hostname.toLowerCase();
@@ -258,6 +258,21 @@ function handleHostRouting(request: Request, url: URL, env: Env): Response | nul
   }
 
   if (host === LEGACY_SITE_HOST) {
+    if (LEGACY_SHARE_ACCESS_PATH.test(url.pathname)) {
+      if (request.method === "POST") {
+        const targetOrigin = (env.APP_ORIGIN || SITE_ORIGIN).replace(/\/$/, "");
+        return new Response(null, {
+          status: 308,
+          headers: {
+            location: `${targetOrigin}${url.pathname}${url.search}`,
+            "cache-control": "no-store",
+            "x-robots-tag": UNLISTED_NO_INDEX,
+          },
+        });
+      }
+      if (request.method === "OPTIONS") return null;
+      return methodNotAllowed("POST");
+    }
     if (isLegacyPassthroughPath(url.pathname, env)) return null;
     if (isGetOrHead) return permanentRedirectResponse(url, env);
     return null;
@@ -284,9 +299,25 @@ function isLegacyPassthroughPath(pathname: string, env: Env): boolean {
   return false;
 }
 
+function canonicalReportRedirectPath(url: URL): string | null {
+  if (
+    url.pathname === "/report" ||
+    url.pathname === "/report/" ||
+    url.pathname === "/report/0923" ||
+    url.pathname === "/report/0923/index.html"
+  ) {
+    const language = url.searchParams.get("lang");
+    return "/report/0923/" + (language === "en" || language === "zh" ? `?lang=${language}` : "");
+  }
+  return null;
+}
+
 function permanentRedirectResponse(url: URL, env: Env): Response {
   const targetOrigin = (env.APP_ORIGIN || SITE_ORIGIN).replace(/\/$/, "");
-  const location = `${targetOrigin}${url.pathname}${url.search}`;
+  const reportAliasTarget = canonicalReportRedirectPath(url);
+  const location = reportAliasTarget
+    ? `${targetOrigin}${reportAliasTarget}`
+    : `${targetOrigin}${url.pathname}${url.search}`;
   const headers = new Headers({
     location,
     "cache-control": "public, max-age=3600",
@@ -759,11 +790,12 @@ function discoveryRoute(request: Request, url: URL, env: Env): Response | null {
   }
 
   if (url.pathname === "/.well-known/agent-card.json" || url.pathname === "/.well-known/agent.json") {
+    const card = a2aAgentCard();
     return etaggedJsonResponse(
-      a2aAgentCard(),
+      card,
       "application/json; charset=utf-8",
       request,
-      '"share-html-a2a-1.0.0"'
+      contentEtag(`share-html-a2a-${card.version}`, card)
     );
   }
 
@@ -772,6 +804,16 @@ function discoveryRoute(request: Request, url: URL, env: Env): Response | null {
   }
 
   return null;
+}
+
+function contentEtag(prefix: string, body: unknown): string {
+  const serialized = JSON.stringify(body);
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < serialized.length; index += 1) {
+    hash ^= serialized.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `"${prefix}-${(hash >>> 0).toString(16).padStart(8, "0")}"`;
 }
 
 async function sendSupabaseAuthEmail(request: Request, env: Env): Promise<Response> {
