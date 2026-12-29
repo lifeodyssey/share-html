@@ -12,10 +12,13 @@ export type ScanResult = {
   urls: string[];
 };
 
-type OutboundAnchor = {
+type ActiveAnchor = {
   host: string;
   pathAndQuery: string;
   text: string;
+  hasWageringText: boolean;
+  hasPromoText: boolean;
+  hasAttributionText: boolean;
 };
 
 type ParsedTagSignals = {
@@ -25,9 +28,13 @@ type ParsedTagSignals = {
   hasCredentialInput: boolean;
   hasExternalBaseHref: boolean;
   hasExternalIframe: boolean;
-  outboundAnchors: OutboundAnchor[];
-  titleAndHeadingText: string;
-  formScopeText: string;
+  hasCredentialBankTarget: boolean;
+  outboundAnchorCount: number;
+  hasGamblingHostAnchor: boolean;
+  hasGamblingWageringAnchor: boolean;
+  hasGamblingRedirectAnchor: boolean;
+  hasGamblingPromoAnchor: boolean;
+  hasNonAttributionOutboundAnchor: boolean;
 };
 
 const SUSPICIOUS_SCORE_THRESHOLD = 50;
@@ -171,16 +178,30 @@ const SEO_DOORWAY_TEMPLATE_PATTERN =
 
 const INTERESTING_TAGS = new Set(["form", "input", "a", "base", "iframe", "img"]);
 const HEADING_TAGS = new Set(["h1", "h2", "h3"]);
+// WHATWG HTML5 RAWTEXT/RCDATA elements whose inner markup is literal text, not
+// live DOM elements. `<title>` is handled separately as RCDATA so its text is
+// still evaluated for bank-brand impersonation without parsing child tags.
+const RAWTEXT_AND_RCDATA_SKIP_TAGS = new Set([
+  "script",
+  "style",
+  "textarea",
+  "xmp",
+  "noembed",
+  "noframes",
+  "iframe",
+]);
 const SCOPE_BREAK_TAGS = new Set([
   "title", "h1", "h2", "h3", "h4", "h5", "h6",
   "p", "div", "section", "article", "header", "footer", "nav", "aside", "main",
   "form", "fieldset", "legend", "label", "button",
   "li", "ul", "ol", "tr", "td", "th", "br", "hr", "input", "select", "textarea",
 ]);
-const MAX_CREDENTIAL_SCOPE_CHARS = 65_536;
-const MAX_OUTBOUND_ANCHORS = 64;
-const MAX_ANCHOR_TEXT_CHARS = 160;
-const MAX_ANCHOR_PATH_CHARS = 256;
+const STREAM_WINDOW_CHARS = 4_096;
+const STREAM_OVERLAP_CHARS = 128;
+const MAX_PAYMENT_CLAUSE_CHARS = 512;
+const MAX_ANCHOR_WINDOW_CHARS = 512;
+const ANCHOR_OVERLAP_CHARS = 96;
+const MAX_ANCHOR_PATH_CHARS = 2_048;
 
 export function scanHtml(html: string, options: ScanOptions = {}): ScanResult {
   const reasons: RiskReason[] = [];
@@ -239,8 +260,8 @@ export function scanHtml(html: string, options: ScanOptions = {}): ScanResult {
   );
 
   detectBankPhishing(reasons, html, tags, externalExfil);
-  detectGamblingDoorway(reasons, html, tags.outboundAnchors);
-  detectApkSeoDoorway(reasons, html, tags.outboundAnchors, options.source);
+  detectGamblingDoorway(reasons, html, tags);
+  detectApkSeoDoorway(reasons, html, tags, options.source);
 
   const score = Math.min(MAX_RISK_SCORE, reasons.reduce((sum, reason) => sum + reason.weight, 0));
   if (score >= BLOCKED_SCORE_THRESHOLD) return { score, status: "blocked", lifecycle: "blocked", reasons, urls };
@@ -255,15 +276,7 @@ function detectBankPhishing(
   externalExfil: boolean
 ): void {
   const hasCredentialField = tags.hasPasswordInput || (tags.hasForm && tags.hasCredentialInput);
-  if (!hasCredentialField) return;
-
-  // Never apply payment-acceptance stripping to <title> or <h1>-<h3> segments.
-  const hasTitleOrHeadingBankTarget =
-    BANK_BRAND_PATTERN.test(tags.titleAndHeadingText) || BANK_PORTAL_PATTERN.test(tags.titleAndHeadingText);
-  const filteredFormText = stripPaymentAcceptanceClauses(tags.formScopeText);
-  const hasFormBankTarget =
-    BANK_BRAND_PATTERN.test(filteredFormText) || BANK_PORTAL_PATTERN.test(filteredFormText);
-  if (!hasTitleOrHeadingBankTarget && !hasFormBankTarget) return;
+  if (!hasCredentialField || !tags.hasCredentialBankTarget) return;
 
   reasons.push({
     code: "bank_credential_phishing",
@@ -280,69 +293,56 @@ function detectBankPhishing(
   }
 }
 
-// Skips only standalone payment-acceptance clauses/elements (e.g. "We accept
-// Visa, Mastercard and PayPal") without crossing element/newline boundaries or
-// erasing any segment containing credential/login language.
-function stripPaymentAcceptanceClauses(text: string): string {
-  const segments = text.split(/[\n.!?]+/);
-  const kept: string[] = [];
-  for (const segment of segments) {
-    if (segment.trim().length === 0) continue;
-    if (PAYMENT_ACCEPTANCE_LEAD_PATTERN.test(segment) && !CREDENTIAL_LOGIN_CUE_PATTERN.test(segment)) {
-      continue;
-    }
-    kept.push(segment);
+function hasBankBrandOrPortal(text: string): boolean {
+  return BANK_BRAND_PATTERN.test(text) || BANK_PORTAL_PATTERN.test(text);
+}
+
+// Evaluates a single form-text clause, skipping only short standalone
+// payment-acceptance notices (e.g. "We accept Visa, Mastercard and PayPal")
+// without crossing element/newline boundaries or erasing credential/login copy.
+function evaluateFormClause(clause: string): boolean {
+  if (clause.length === 0) return false;
+  if (
+    clause.length <= MAX_PAYMENT_CLAUSE_CHARS &&
+    PAYMENT_ACCEPTANCE_LEAD_PATTERN.test(clause) &&
+    !CREDENTIAL_LOGIN_CUE_PATTERN.test(clause)
+  ) {
+    return false;
   }
-  return kept.join("\n");
+  return hasBankBrandOrPortal(clause);
+}
+
+function testWindowed(
+  text: string,
+  windowSize: number,
+  overlap: number,
+  testFn: (window: string) => boolean
+): boolean {
+  if (text.length <= windowSize) {
+    return testFn(text);
+  }
+  const step = windowSize - overlap;
+  for (let offset = 0; offset < text.length; offset += step) {
+    if (testFn(text.slice(offset, offset + windowSize))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function detectGamblingDoorway(
   reasons: RiskReason[],
   html: string,
-  outboundAnchors: OutboundAnchor[]
+  tags: ParsedTagSignals
 ): void {
-  if (outboundAnchors.length === 0) return;
+  if (tags.outboundAnchorCount === 0) return;
 
   const hasGamblingKeywords = GAMBLING_KEYWORDS_PATTERN.test(html);
   const hasSeaGamblingScript = SEA_GAMBLING_SCRIPT_PATTERN.test(html);
   if (!hasGamblingKeywords && !hasSeaGamblingScript) return;
 
-  let hasPromotionalAnchor = false;
-  let hasGamblingHost = false;
-  let hasWageringAnchor = false;
-  let hasRedirectHost = false;
-
-  for (const anchor of outboundAnchors) {
-    const bareHost = anchor.host.startsWith("www.") ? anchor.host.slice(4) : anchor.host;
-    const isGamblingHost = GAMBLING_HOST_PATTERN.test(anchor.host);
-    const isRedirectHost = REDIRECT_OR_MESSAGING_HOSTS.has(bareHost);
-    const isWageringText = WAGERING_ANCHOR_TEXT_PATTERN.test(anchor.text);
-    const isPromoPath = PROMO_ANCHOR_PATH_PATTERN.test(anchor.pathAndQuery);
-    const isPromoText = PROMO_CTA_TEXT_PATTERN.test(anchor.text);
-    const isAttribution =
-      !isGamblingHost &&
-      !isRedirectHost &&
-      !isWageringText &&
-      !isPromoPath &&
-      !isPromoText &&
-      (ATTRIBUTION_PATH_PATTERN.test(anchor.pathAndQuery) || ATTRIBUTION_TEXT_PATTERN.test(anchor.text));
-
-    if (isGamblingHost) hasGamblingHost = true;
-    if (isRedirectHost) hasRedirectHost = true;
-    if (isWageringText) hasWageringAnchor = true;
-
-    if (
-      isGamblingHost ||
-      isRedirectHost ||
-      isWageringText ||
-      isPromoPath ||
-      isPromoText ||
-      (hasSeaGamblingScript && !isAttribution)
-    ) {
-      hasPromotionalAnchor = true;
-    }
-  }
-
+  const hasPromotionalAnchor =
+    tags.hasGamblingPromoAnchor || (hasSeaGamblingScript && tags.hasNonAttributionOutboundAnchor);
   if (!hasPromotionalAnchor) return;
 
   reasons.push({
@@ -353,9 +353,9 @@ function detectGamblingDoorway(
 
   const hasIndonesianPromoCta = INDONESIAN_PROMO_CTA_PATTERN.test(html);
   if (
-    hasGamblingHost ||
-    hasWageringAnchor ||
-    (hasGamblingKeywords && (hasSeaGamblingScript || hasIndonesianPromoCta || hasRedirectHost))
+    tags.hasGamblingHostAnchor ||
+    tags.hasGamblingWageringAnchor ||
+    (hasGamblingKeywords && (hasSeaGamblingScript || hasIndonesianPromoCta || tags.hasGamblingRedirectAnchor))
   ) {
     reasons.push({
       code: "gambling_promo_outbound",
@@ -368,7 +368,7 @@ function detectGamblingDoorway(
 function detectApkSeoDoorway(
   reasons: RiskReason[],
   html: string,
-  outboundAnchors: OutboundAnchor[],
+  tags: ParsedTagSignals,
   source?: string
 ): void {
   if (source && BULK_DOORWAY_SOURCES.has(source.toLowerCase())) {
@@ -379,7 +379,7 @@ function detectApkSeoDoorway(
     });
   }
 
-  if (outboundAnchors.length === 0) return;
+  if (tags.outboundAnchorCount === 0) return;
   const isApkOrDoorway = APK_MOD_BAIT_PATTERN.test(html) || SEO_DOORWAY_TEMPLATE_PATTERN.test(html);
   if (!isApkOrDoorway) return;
 
@@ -390,8 +390,9 @@ function detectApkSeoDoorway(
   });
 }
 
-// Single-pass O(N) tag and attribute scanner. Never backtracks across repeated
-// tag prefixes or unclosed quotes inside untrusted 1 MB / 5 MB HTML uploads.
+// Single-pass streaming O(N) time / O(1) memory HTML5 tag and attribute scanner.
+// Evaluates every anchor, title, heading, and form clause without total-size
+// truncation caps, while respecting WHATWG RAWTEXT/RCDATA boundaries.
 function scanHtmlTags(html: string): ParsedTagSignals {
   const signals: ParsedTagSignals = {
     hasForm: false,
@@ -400,54 +401,170 @@ function scanHtmlTags(html: string): ParsedTagSignals {
     hasCredentialInput: false,
     hasExternalBaseHref: false,
     hasExternalIframe: false,
-    outboundAnchors: [],
-    titleAndHeadingText: "",
-    formScopeText: "",
+    hasCredentialBankTarget: false,
+    outboundAnchorCount: 0,
+    hasGamblingHostAnchor: false,
+    hasGamblingWageringAnchor: false,
+    hasGamblingRedirectAnchor: false,
+    hasGamblingPromoAnchor: false,
+    hasNonAttributionOutboundAnchor: false,
   };
-  const outboundAnchors: OutboundAnchor[] = [];
-  const titleHeadingChunks: string[] = [];
-  const formScopeChunks: string[] = [];
-  let titleHeadingChars = 0;
-  let formScopeChars = 0;
-  let inTitle = false;
+
+  let headingBuffer = "";
+  let formSegmentBuffer = "";
   let headingDepth = 0;
   let formDepth = 0;
   let footerDepth = 0;
-  let activeAnchor: OutboundAnchor | null = null;
+  let activeAnchor: ActiveAnchor | null = null;
 
-  const appendTitleHeadingText = (text: string): void => {
-    if (titleHeadingChars >= MAX_CREDENTIAL_SCOPE_CHARS || text.length === 0) return;
-    const remaining = MAX_CREDENTIAL_SCOPE_CHARS - titleHeadingChars;
-    const slice = text.length <= remaining ? text : text.slice(0, remaining);
-    titleHeadingChunks.push(slice);
-    titleHeadingChars += slice.length;
+  const flushHeadingSegment = (): void => {
+    if (headingBuffer.length === 0) return;
+    if (!signals.hasCredentialBankTarget && testWindowed(headingBuffer, STREAM_WINDOW_CHARS, STREAM_OVERLAP_CHARS, hasBankBrandOrPortal)) {
+      signals.hasCredentialBankTarget = true;
+    }
+    headingBuffer = "";
   };
 
-  const appendFormScopeText = (text: string): void => {
-    if (formScopeChars >= MAX_CREDENTIAL_SCOPE_CHARS || text.length === 0) return;
-    const remaining = MAX_CREDENTIAL_SCOPE_CHARS - formScopeChars;
-    const slice = text.length <= remaining ? text : text.slice(0, remaining);
-    formScopeChunks.push(slice);
-    formScopeChars += slice.length;
+  const pushHeadingText = (text: string): void => {
+    if (signals.hasCredentialBankTarget || text.length === 0) return;
+    const combined = headingBuffer.length > 0 ? headingBuffer + text : text;
+    if (combined.length <= STREAM_WINDOW_CHARS) {
+      headingBuffer = combined;
+      return;
+    }
+    if (testWindowed(combined, STREAM_WINDOW_CHARS, STREAM_OVERLAP_CHARS, hasBankBrandOrPortal)) {
+      signals.hasCredentialBankTarget = true;
+      headingBuffer = "";
+      return;
+    }
+    headingBuffer = combined.slice(-STREAM_OVERLAP_CHARS);
   };
 
-  const appendAnchorText = (text: string): void => {
-    if (!activeAnchor || activeAnchor.text.length >= MAX_ANCHOR_TEXT_CHARS || text.length === 0) return;
-    const remaining = MAX_ANCHOR_TEXT_CHARS - activeAnchor.text.length;
-    activeAnchor.text += text.length <= remaining ? text : text.slice(0, remaining);
+  const flushFormSegment = (): void => {
+    if (formSegmentBuffer.length === 0) return;
+    if (!signals.hasCredentialBankTarget && evaluateFormClause(formSegmentBuffer)) {
+      signals.hasCredentialBankTarget = true;
+    }
+    formSegmentBuffer = "";
   };
 
-  const inTitleOrHeadingScope = (): boolean =>
-    inTitle || (headingDepth > 0 && (footerDepth === 0 || formDepth > 0));
+  const pushFormText = (text: string): void => {
+    if (signals.hasCredentialBankTarget || text.length === 0) return;
+    const combined = formSegmentBuffer.length > 0 ? formSegmentBuffer + text : text;
+    formSegmentBuffer = "";
+
+    let start = 0;
+    for (let idx = 0; idx < combined.length; idx += 1) {
+      const code = combined.charCodeAt(idx);
+      const isSentenceBreak =
+        code === 10 /* \n */ ||
+        code === 33 /* ! */ ||
+        code === 63 /* ? */ ||
+        (code === 46 /* . */ &&
+          idx >= start + 2 &&
+          isAsciiLetter(combined.charCodeAt(idx - 1)) &&
+          isAsciiLetter(combined.charCodeAt(idx - 2)) &&
+          (idx + 1 >= combined.length || isHtmlSpace(combined.charCodeAt(idx + 1))));
+      if (isSentenceBreak) {
+        if (idx > start && evaluateFormClause(combined.slice(start, idx))) {
+          signals.hasCredentialBankTarget = true;
+          return;
+        }
+        start = idx + 1;
+      }
+    }
+
+    const tail = start === 0 ? combined : combined.slice(start);
+    if (tail.length <= STREAM_WINDOW_CHARS) {
+      formSegmentBuffer = tail;
+      return;
+    }
+    if (testWindowed(tail, STREAM_WINDOW_CHARS, STREAM_OVERLAP_CHARS, hasBankBrandOrPortal)) {
+      signals.hasCredentialBankTarget = true;
+      return;
+    }
+    formSegmentBuffer = tail.slice(-STREAM_OVERLAP_CHARS);
+  };
+
+  const evaluateStandaloneFormAttr = (value: string): void => {
+    if (signals.hasCredentialBankTarget || value.length === 0) return;
+    if (
+      value.length <= STREAM_WINDOW_CHARS
+        ? evaluateFormClause(value)
+        : testWindowed(value, STREAM_WINDOW_CHARS, STREAM_OVERLAP_CHARS, hasBankBrandOrPortal)
+    ) {
+      signals.hasCredentialBankTarget = true;
+    }
+  };
+
+  const evaluateAnchorChunk = (anchor: ActiveAnchor, chunk: string): void => {
+    if (!anchor.hasWageringText && WAGERING_ANCHOR_TEXT_PATTERN.test(chunk)) {
+      anchor.hasWageringText = true;
+    }
+    if (!anchor.hasPromoText && PROMO_CTA_TEXT_PATTERN.test(chunk)) {
+      anchor.hasPromoText = true;
+    }
+    if (!anchor.hasAttributionText && ATTRIBUTION_TEXT_PATTERN.test(chunk)) {
+      anchor.hasAttributionText = true;
+    }
+  };
+
+  const pushAnchorText = (anchor: ActiveAnchor, text: string): void => {
+    if (text.length === 0) return;
+    if (anchor.hasWageringText && anchor.hasPromoText && anchor.hasAttributionText) return;
+    const combined = anchor.text.length > 0 ? anchor.text + text : text;
+    if (combined.length <= MAX_ANCHOR_WINDOW_CHARS) {
+      anchor.text = combined;
+      return;
+    }
+    const step = MAX_ANCHOR_WINDOW_CHARS - ANCHOR_OVERLAP_CHARS;
+    for (let offset = 0; offset < combined.length; offset += step) {
+      evaluateAnchorChunk(anchor, combined.slice(offset, offset + MAX_ANCHOR_WINDOW_CHARS));
+    }
+    anchor.text = combined.slice(-ANCHOR_OVERLAP_CHARS);
+  };
+
+  const finalizeAnchor = (anchor: ActiveAnchor | null): void => {
+    if (!anchor) return;
+    if (anchor.text.length > 0) {
+      evaluateAnchorChunk(anchor, anchor.text);
+    }
+    const bareHost = anchor.host.startsWith("www.") ? anchor.host.slice(4) : anchor.host;
+    const isGamblingHost = GAMBLING_HOST_PATTERN.test(anchor.host);
+    const isRedirectHost = REDIRECT_OR_MESSAGING_HOSTS.has(bareHost);
+    const isPromoPath = PROMO_ANCHOR_PATH_PATTERN.test(anchor.pathAndQuery);
+    const isWageringText = anchor.hasWageringText;
+    const isPromoText = anchor.hasPromoText;
+    const isAttribution =
+      !isGamblingHost &&
+      !isRedirectHost &&
+      !isWageringText &&
+      !isPromoPath &&
+      !isPromoText &&
+      (ATTRIBUTION_PATH_PATTERN.test(anchor.pathAndQuery) || anchor.hasAttributionText);
+
+    if (isGamblingHost) signals.hasGamblingHostAnchor = true;
+    if (isRedirectHost) signals.hasGamblingRedirectAnchor = true;
+    if (isWageringText) signals.hasGamblingWageringAnchor = true;
+    if (isGamblingHost || isRedirectHost || isWageringText || isPromoPath || isPromoText) {
+      signals.hasGamblingPromoAnchor = true;
+    }
+    if (!isAttribution) {
+      signals.hasNonAttributionOutboundAnchor = true;
+    }
+  };
+
+  const inHeadingScope = (): boolean =>
+    headingDepth > 0 && (footerDepth === 0 || formDepth > 0);
 
   const appendTextNode = (text: string): void => {
-    if (inTitleOrHeadingScope()) {
-      appendTitleHeadingText(text);
+    if (inHeadingScope()) {
+      pushHeadingText(text);
     } else if (formDepth > 0) {
-      appendFormScopeText(text);
+      pushFormText(text);
     }
     if (activeAnchor) {
-      appendAnchorText(text);
+      pushAnchorText(activeAnchor, text);
     }
   };
 
@@ -470,28 +587,26 @@ function scanHtmlTags(html: string): ParsedTagSignals {
       continue;
     }
 
-    // Handle closing tags (</title>, </h1>-</h3>, </form>, </footer>, </a>) in O(N).
+    // Handle closing tags (</h1>-</h3>, </form>, </footer>, </a>, block breaks) in O(N).
     if (lt + 2 < len && html.charCodeAt(lt + 1) === 47 /* / */ && isAsciiLetter(html.charCodeAt(lt + 2))) {
       let closePos = lt + 2;
       while (closePos < len && !isTagNameTerminator(html.charCodeAt(closePos))) closePos += 1;
       const closeName = html.slice(lt + 2, closePos).toLowerCase();
-      if (closeName === "title") {
-        inTitle = false;
-        appendTitleHeadingText("\n");
-      } else if (HEADING_TAGS.has(closeName) && headingDepth > 0) {
+      if (HEADING_TAGS.has(closeName) && headingDepth > 0) {
+        flushHeadingSegment();
         headingDepth -= 1;
-        appendTitleHeadingText("\n");
       } else if (closeName === "form" && formDepth > 0) {
+        flushFormSegment();
         formDepth -= 1;
-        appendFormScopeText("\n");
       } else if (closeName === "footer" && footerDepth > 0) {
         footerDepth -= 1;
       } else if (closeName === "a") {
+        finalizeAnchor(activeAnchor);
         activeAnchor = null;
       }
       if (SCOPE_BREAK_TAGS.has(closeName)) {
-        if (formDepth > 0) appendFormScopeText("\n");
-        if (inTitleOrHeadingScope()) appendTitleHeadingText("\n");
+        flushFormSegment();
+        flushHeadingSegment();
       }
       const gt = html.indexOf(">", closePos);
       i = gt === -1 ? len : gt + 1;
@@ -509,31 +624,27 @@ function scanHtmlTags(html: string): ParsedTagSignals {
     const tagName = html.slice(nameStart, pos).toLowerCase();
 
     if (tagName === "a") {
-      // HTML5 anchors do not nest; starting a new <a> closes any previous one.
+      // HTML5 anchors do not nest; starting a new <a> finalizes any previous one.
+      finalizeAnchor(activeAnchor);
       activeAnchor = null;
     }
 
     if (SCOPE_BREAK_TAGS.has(tagName)) {
-      if (formDepth > 0) appendFormScopeText("\n");
-      if (inTitleOrHeadingScope()) appendTitleHeadingText("\n");
+      flushFormSegment();
+      flushHeadingSegment();
     }
 
     if (tagName === "form") {
       signals.hasForm = true;
       formDepth += 1;
-      appendFormScopeText("\n");
-    } else if (tagName === "title") {
-      inTitle = true;
-      appendTitleHeadingText("\n");
     } else if (HEADING_TAGS.has(tagName)) {
       headingDepth += 1;
-      if (footerDepth === 0 || formDepth > 0) appendTitleHeadingText("\n");
     } else if (tagName === "footer") {
       footerDepth += 1;
     }
 
     const inspectAttrs = INTERESTING_TAGS.has(tagName);
-    const attrTarget: "none" | "heading" | "form" = inTitleOrHeadingScope()
+    const attrTarget: "none" | "heading" | "form" = inHeadingScope()
       ? "heading"
       : formDepth > 0
         ? "form"
@@ -546,25 +657,38 @@ function scanHtmlTags(html: string): ParsedTagSignals {
       inspectAttrs,
       attrTarget,
       signals,
-      outboundAnchors,
       activeAnchor,
-      appendTitleHeadingText,
-      appendFormScopeText,
-      appendAnchorText
+      pushHeadingText,
+      flushHeadingSegment,
+      evaluateStandaloneFormAttr,
+      pushAnchorText
     );
     pos = parsed.nextPos;
     activeAnchor = parsed.activeAnchor;
 
-    if (parsed.closedWithGt && (tagName === "script" || tagName === "style")) {
-      pos = skipRawTextElement(html, pos, tagName);
+    if (parsed.closedWithGt) {
+      if (tagName === "title") {
+        // WHATWG RCDATA: evaluate title text without parsing child tags.
+        const end = findRawOrRcdataEnd(html, pos, "title");
+        if (!signals.hasCredentialBankTarget && end.contentEnd > pos) {
+          pushHeadingText(html.slice(pos, end.contentEnd));
+          flushHeadingSegment();
+        }
+        pos = end.nextPos;
+      } else if (RAWTEXT_AND_RCDATA_SKIP_TAGS.has(tagName)) {
+        pos = findRawOrRcdataEnd(html, pos, tagName).nextPos;
+      } else if (tagName === "plaintext") {
+        // WHATWG HTML5: <plaintext> switches tokenizer to PLAINTEXT until EOF.
+        pos = len;
+      }
     }
 
     i = pos;
   }
 
-  signals.outboundAnchors = outboundAnchors;
-  signals.titleAndHeadingText = titleHeadingChunks.join("");
-  signals.formScopeText = formScopeChunks.join("");
+  flushHeadingSegment();
+  flushFormSegment();
+  finalizeAnchor(activeAnchor);
   return signals;
 }
 
@@ -606,16 +730,16 @@ function parseTagAttributes(
   inspectAttrs: boolean,
   attrTarget: "none" | "heading" | "form",
   signals: ParsedTagSignals,
-  outboundAnchors: OutboundAnchor[],
-  initialAnchor: OutboundAnchor | null,
-  appendTitleHeadingText: (text: string) => void,
-  appendFormScopeText: (text: string) => void,
-  appendAnchorText: (text: string) => void
-): { nextPos: number; closedWithGt: boolean; activeAnchor: OutboundAnchor | null } {
+  initialAnchor: ActiveAnchor | null,
+  pushHeadingText: (text: string) => void,
+  flushHeadingSegment: () => void,
+  evaluateStandaloneFormAttr: (value: string) => void,
+  pushAnchorText: (anchor: ActiveAnchor, text: string) => void
+): { nextPos: number; closedWithGt: boolean; activeAnchor: ActiveAnchor | null } {
   const len = html.length;
   let pos = startPos;
   let activeAnchor = initialAnchor;
-  let pendingAnchorLabel = "";
+  const pendingAnchorLabels: string[] = [];
 
   while (pos < len) {
     while (pos < len && isHtmlSpace(html.charCodeAt(pos))) pos += 1;
@@ -623,9 +747,12 @@ function parseTagAttributes(
 
     const ch = html.charCodeAt(pos);
     if (ch === 62 /* > */) {
-      if (tagName === "a" && activeAnchor && pendingAnchorLabel.length > 0) {
-        const remaining = MAX_ANCHOR_TEXT_CHARS - activeAnchor.text.length;
-        if (remaining > 0) activeAnchor.text += pendingAnchorLabel.slice(0, remaining);
+      if (tagName === "a" && activeAnchor && pendingAnchorLabels.length > 0) {
+        for (const label of pendingAnchorLabels) {
+          pushAnchorText(activeAnchor, " ");
+          pushAnchorText(activeAnchor, label);
+          pushAnchorText(activeAnchor, " ");
+        }
       }
       return { nextPos: pos + 1, closedWithGt: true, activeAnchor };
     }
@@ -651,7 +778,7 @@ function parseTagAttributes(
 
     if (inspectAttrs && value.length > 0) {
       if (tagName === "a" && (attrName === "aria-label" || attrName === "title")) {
-        pendingAnchorLabel += ` ${value.slice(0, MAX_ANCHOR_TEXT_CHARS)} `;
+        pendingAnchorLabels.push(value);
       } else {
         activeAnchor = recordTagAttribute(
           tagName,
@@ -659,11 +786,11 @@ function parseTagAttributes(
           value,
           attrTarget,
           signals,
-          outboundAnchors,
           activeAnchor,
-          appendTitleHeadingText,
-          appendFormScopeText,
-          appendAnchorText
+          pushHeadingText,
+          flushHeadingSegment,
+          evaluateStandaloneFormAttr,
+          pushAnchorText
         );
       }
     }
@@ -698,18 +825,22 @@ function recordTagAttribute(
   value: string,
   attrTarget: "none" | "heading" | "form",
   signals: ParsedTagSignals,
-  outboundAnchors: OutboundAnchor[],
-  activeAnchor: OutboundAnchor | null,
-  appendTitleHeadingText: (text: string) => void,
-  appendFormScopeText: (text: string) => void,
-  appendAnchorText: (text: string) => void
-): OutboundAnchor | null {
+  activeAnchor: ActiveAnchor | null,
+  pushHeadingText: (text: string) => void,
+  flushHeadingSegment: () => void,
+  evaluateStandaloneFormAttr: (value: string) => void,
+  pushAnchorText: (anchor: ActiveAnchor, text: string) => void
+): ActiveAnchor | null {
   if (tagName === "img") {
     if (attrName === "alt" || attrName === "aria-label") {
-      const label = `\n${value.slice(0, 256)}\n`;
-      if (attrTarget === "heading") appendTitleHeadingText(label);
-      else if (attrTarget === "form") appendFormScopeText(label);
-      if (activeAnchor) appendAnchorText(` ${value.slice(0, MAX_ANCHOR_TEXT_CHARS)} `);
+      if (attrTarget === "heading") {
+        flushHeadingSegment();
+        pushHeadingText(value);
+        flushHeadingSegment();
+      } else if (attrTarget === "form") {
+        evaluateStandaloneFormAttr(value);
+      }
+      if (activeAnchor) pushAnchorText(activeAnchor, ` ${value} `);
     }
     return activeAnchor;
   }
@@ -726,14 +857,18 @@ function recordTagAttribute(
       signals.hasCredentialInput = true;
     }
     if (attrName === "placeholder" || attrName === "aria-label") {
-      const label = `\n${value.slice(0, 256)}\n`;
-      if (attrTarget === "heading") appendTitleHeadingText(label);
-      else if (attrTarget === "form") appendFormScopeText(label);
+      if (attrTarget === "heading") {
+        flushHeadingSegment();
+        pushHeadingText(value);
+        flushHeadingSegment();
+      } else if (attrTarget === "form") {
+        evaluateStandaloneFormAttr(value);
+      }
     }
     return activeAnchor;
   }
 
-  const trimmed = value.length <= 2048 ? value.trim() : value.slice(0, 2048).trim();
+  const trimmed = value.length <= MAX_ANCHOR_PATH_CHARS ? value.trim() : value.slice(0, MAX_ANCHOR_PATH_CHARS).trim();
   if (!isHttpUrl(trimmed)) return activeAnchor;
   if (tagName === "form" && attrName === "action") {
     signals.hasExternalFormAction = true;
@@ -744,27 +879,31 @@ function recordTagAttribute(
   } else if (tagName === "a" && attrName === "href") {
     const parsedUrl = parseUrlParts(trimmed);
     if (parsedUrl && !NON_PROMO_LINK_HOSTS.has(parsedUrl.host)) {
-      const anchor: OutboundAnchor = {
+      signals.outboundAnchorCount += 1;
+      return {
         host: parsedUrl.host,
         pathAndQuery: parsedUrl.pathAndQuery,
         text: "",
+        hasWageringText: false,
+        hasPromoText: false,
+        hasAttributionText: false,
       };
-      if (outboundAnchors.length < MAX_OUTBOUND_ANCHORS) {
-        outboundAnchors.push(anchor);
-      }
-      return anchor;
     }
   }
   return activeAnchor;
 }
 
-function skipRawTextElement(html: string, startPos: number, tagName: string): number {
+function findRawOrRcdataEnd(
+  html: string,
+  startPos: number,
+  tagName: string
+): { contentEnd: number; nextPos: number } {
   const len = html.length;
   const closeToken = `</${tagName}`;
   let pos = startPos;
   while (pos < len) {
     const idx = html.indexOf("<", pos);
-    if (idx === -1) return len;
+    if (idx === -1) return { contentEnd: len, nextPos: len };
     const boundaryIdx = idx + closeToken.length;
     if (
       boundaryIdx < len &&
@@ -772,11 +911,11 @@ function skipRawTextElement(html: string, startPos: number, tagName: string): nu
       isRawCloseTerminator(html.charCodeAt(boundaryIdx))
     ) {
       const gt = html.indexOf(">", boundaryIdx);
-      return gt === -1 ? len : gt + 1;
+      return { contentEnd: idx, nextPos: gt === -1 ? len : gt + 1 };
     }
     pos = idx + 1;
   }
-  return len;
+  return { contentEnd: len, nextPos: len };
 }
 
 function isHttpUrl(value: string): boolean {

@@ -193,7 +193,7 @@ test("scanHtml: fake commercial bank login portal without external action is blo
   assert.ok(result.reasons.some((r) => r.code === "credential_harvesting_portal"));
 });
 
-// HTML5 parser-differential edge cases: abrupt comment closes, comment-end-bang, and non-script/style dot-suffixed tags.
+// HTML5 parser-differential edge cases: abrupt comment closes, comment-end-bang, and non-raw/RCDATA dot-suffixed tags.
 test.each([
   ["comment-end-bang --!>", "<!-- harmless --!>"],
   ["abrupt empty comment <!-->", "<!-->"],
@@ -202,6 +202,8 @@ test.each([
   ["non-raw <style.demo> tag", "<style.demo>body{}</style.demo>"],
   ["open-only <script.demo> tag", "<script.demo>"],
   ["open-only <style.demo> tag", "<style.demo>"],
+  ["open-only <textarea.demo> tag", "<textarea.demo>"],
+  ["open-only <title.demo> tag", "<title.demo>"],
 ])("scanHtml: banking credential form preceded by %s scores 100 / blocked", (_label, prefix) => {
   const html = [
     "<!doctype html><html><body>",
@@ -218,6 +220,47 @@ test.each([
   assert.ok(result.reasons.some((r) => r.code === "external_password_form"));
   assert.ok(result.reasons.some((r) => r.code === "bank_credential_phishing"));
   assert.ok(result.reasons.some((r) => r.code === "credential_harvesting_portal"));
+});
+
+// WHATWG RCDATA/RAWTEXT elements: <textarea>, <title>, <xmp>, and <iframe> fallback content
+// must never emit live <form>, <input>, or heading credential signals.
+test("scanHtml: skips HTML markup displayed inside <textarea> RCDATA", () => {
+  const html =
+    '<!doctype html><html><body><textarea><form action="https://example.org"><h1>Online Banking Login</h1><input type="password"></form></textarea></body></html>';
+  const result = scanHtml(html);
+
+  assert.equal(result.status, "clean");
+  assert.equal(result.lifecycle, "active");
+  assert.equal(result.score, 0);
+  assert.deepEqual(result.reasons, []);
+});
+
+test("scanHtml: treats <title> as RCDATA (ignores child <input> tags while preserving title text)", () => {
+  const inertTitleHtml =
+    '<!doctype html><html><head><title>Online Banking <input type="password"></title></head><body><p>Guide</p></body></html>';
+  const inertResult = scanHtml(inertTitleHtml);
+  assert.equal(inertResult.status, "clean");
+  assert.equal(inertResult.score, 0);
+
+  const liveFormHtml =
+    '<!doctype html><html><head><title>PayPal Sign In</title></head><body><form action="https://collector.example/login"><input type="password"></form></body></html>';
+  const liveResult = scanHtml(liveFormHtml);
+  assert.equal(liveResult.status, "blocked");
+  assert.equal(liveResult.score, 100);
+  assert.ok(liveResult.reasons.some((r) => r.code === "bank_credential_phishing"));
+});
+
+test("scanHtml: ignores HTML markup inside <xmp> and <iframe> fallback text", () => {
+  const xmpHtml =
+    '<!doctype html><html><body><xmp><form action="https://example.org"><h1>PayPal Login</h1><input type="password"></form></xmp></body></html>';
+  assert.equal(scanHtml(xmpHtml).status, "clean");
+  assert.equal(scanHtml(xmpHtml).score, 0);
+
+  const iframeFallbackHtml =
+    '<!doctype html><html><body><iframe src="https://docs.example/embed"><form action="https://example.org"><h1>PayPal Login</h1><input type="password"></form></iframe></body></html>';
+  const iframeResult = scanHtml(iframeFallbackHtml);
+  assert.equal(iframeResult.reasons.find((r) => r.code === "external_password_form"), undefined);
+  assert.equal(iframeResult.reasons.find((r) => r.code === "bank_credential_phishing"), undefined);
 });
 
 // Real <script> and <style> raw-text blocks are skipped (and </script.demo> does not prematurely close <script>).
@@ -532,19 +575,88 @@ test("scanHtml: synthetic Mod APK doorway and source=bib are flagged", () => {
   assert.ok(withBib.reasons.some((r) => r.code === "bulk_doorway_source"));
 });
 
+// Streaming zero-truncation tests: 64+ filler anchors or 64 KB+ filler headings/forms must NEVER hide later threats.
+test("scanHtml: evaluates gambling promo anchors appearing after 64+ ordinary outbound links", () => {
+  const fillerLinks = '<a href="https://ordinary.example/about">Credits</a>'.repeat(70);
+  const html = [
+    "<!doctype html><html><body>",
+    fillerLinks,
+    "<h1>Online Casino Bonus</h1>",
+    '<a href="https://casino.example/join">Claim bonus</a>',
+    "</body></html>",
+  ].join("");
+  const result = scanHtml(html);
+
+  assert.ok(result.score >= 80, `expected score >= 80, got ${result.score}`);
+  assert.equal(result.status, "blocked");
+  assert.equal(result.lifecycle, "blocked");
+  assert.ok(result.reasons.some((r) => r.code === "gambling_slot_doorway"));
+  assert.ok(result.reasons.some((r) => r.code === "gambling_promo_outbound"));
+});
+
+test("scanHtml: evaluates APK doorway links appearing after 64+ ordinary outbound links", () => {
+  const fillerLinks = '<a href="https://ordinary.example/about">Credits</a>'.repeat(70);
+  const html = [
+    '<!doctype html><html lang="tr"><head><title>Pixel Town Sandbox Mod APK</title></head><body>',
+    fillerLinks,
+    "<p>Modlu APK surumu; tum paketler acik, sinirsiz para ve reklamsiz deneyim.</p>",
+    '<a href="https://mod-downloads.example/download">indir</a>',
+    "</body></html>",
+  ].join("");
+
+  const contentOnly = scanHtml(html);
+  assert.equal(contentOnly.status, "suspicious");
+  assert.ok(contentOnly.reasons.some((r) => r.code === "apk_seo_doorway"));
+
+  const withBib = scanHtml(html, { source: "bib" });
+  assert.equal(withBib.status, "blocked");
+  assert.ok(withBib.reasons.some((r) => r.code === "apk_seo_doorway"));
+  assert.ok(withBib.reasons.some((r) => r.code === "bulk_doorway_source"));
+});
+
+test.each([
+  [
+    "70 KB filler headings before <h1>PayPal Login</h1> form",
+    `<h1>${"Benign section title ".repeat(3_500)}</h1><form action="https://collector.example/drop"><h1>PayPal Login</h1><input type="password"></form>`,
+  ],
+  [
+    "70 KB filler form text before <p>PayPal Login</p> inside same form",
+    `<form action="https://collector.example/drop"><p>${"Ordinary checkout note. ".repeat(3_200)}</p><p>PayPal Login</p><input type="password"></form>`,
+  ],
+  [
+    "70 KB unbroken filler inside <form> before U.S. Bank login",
+    `<form action="https://collector.example/drop">${"notes ".repeat(12_000)}Sign in to U.S. Bank<input type="password"></form>`,
+  ],
+])("scanHtml: %s still scores 100 / blocked without total-size truncation", (_label, bodyHtml) => {
+  const html = `<!doctype html><html><body>${bodyHtml}</body></html>`;
+  const result = scanHtml(html);
+
+  assert.equal(result.score, 100);
+  assert.equal(result.status, "blocked");
+  assert.equal(result.lifecycle, "blocked");
+  assert.ok(result.reasons.some((r) => r.code === "bank_credential_phishing"));
+  assert.ok(result.reasons.some((r) => r.code === "credential_harvesting_portal"));
+});
+
 // ReDoS timing regression tests at anonymous (1 MB) and authenticated (5 MB) upload limits.
-test("scanHtml: handles 1 MB and 5 MB adversarial repeated <a, unclosed quotes, unclosed comments, and <script.demo> in linear time", () => {
+test("scanHtml: handles 1 MB and 5 MB adversarial inputs in linear time", () => {
   const oneMbCases: Array<[string, string]> = [
     ["1 MB quoted <a", `<!doctype html><html><body><div data-x="${"<a ".repeat(340_000)}"></div></body></html>`],
     ["1 MB unclosed-quote cred", `<!doctype html><html><body><form><input name="${"a ".repeat(500_000)}password`],
     ["1 MB unclosed comment", `<!doctype html><html><body><!--${"x>".repeat(500_000)}`],
     ["1 MB repeated <script.demo>", `<!doctype html><html><body>${"<script.demo>".repeat(75_000)}</body></html>`],
+    ["1 MB repeated <textarea", `<!doctype html><html><body>${"<textarea ".repeat(100_000)}</body></html>`],
+    ["1 MB repeated <a> links", `<!doctype html><html><body>${'<a href="https://ordinary.example/about">Credits</a>'.repeat(19_000)}</body></html>`],
+    ["1 MB huge <form>", `<!doctype html><html><body><form>${"ordinary form copy ".repeat(54_000)}</form></body></html>`],
   ];
   const fiveMbCases: Array<[string, string]> = [
     ["5 MB quoted <a", `<!doctype html><html><body><div data-x="${"<a ".repeat(1_700_000)}"></div></body></html>`],
     ["5 MB unclosed-quote cred", `<!doctype html><html><body><form><input name="${"a ".repeat(2_500_000)}password`],
     ["5 MB unclosed comment", `<!doctype html><html><body><!--${"x>".repeat(2_500_000)}`],
     ["5 MB repeated <script.demo>", `<!doctype html><html><body>${"<script.demo>".repeat(380_000)}</body></html>`],
+    ["5 MB repeated <textarea", `<!doctype html><html><body>${"<textarea ".repeat(500_000)}</body></html>`],
+    ["5 MB repeated <a> links", `<!doctype html><html><body>${'<a href="https://ordinary.example/about">Credits</a>'.repeat(94_000)}</body></html>`],
+    ["5 MB huge <form>", `<!doctype html><html><body><form>${"ordinary form copy ".repeat(270_000)}</form></body></html>`],
   ];
 
   for (const [label, html] of oneMbCases) {
