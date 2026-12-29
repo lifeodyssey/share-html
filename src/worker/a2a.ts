@@ -54,6 +54,7 @@ export async function handleA2aRequest(
     event_name: "a2a_request",
     transport: "a2a",
     route: "/a2a",
+    omitReferer: true,
     status: result.response.status,
     outcome: result.outcome,
     legacy_source: result.source,

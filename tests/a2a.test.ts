@@ -342,3 +342,34 @@ for (const tc of a2aBranchCases) {
     );
   });
 }
+
+test("A2A analytics: omits Referer so sensitive subdomains never leak into telemetry", async () => {
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("true"));
+  const { ctx, jobs } = makeCtx();
+
+  const response = await handleA2aRequest(post({
+    jsonrpc: "2.0",
+    id: 30,
+    method: "SendMessage",
+    params: {
+      message: {
+        messageId: "msg-referer",
+        role: "ROLE_USER",
+        parts: [{ text: "hello" }],
+      },
+    },
+  }, {
+    referer: "https://alice-secret-token-98765.example/account?private=42",
+  }), enabledEnv, ctx);
+  await Promise.all(jobs);
+
+  assert.equal(response.status, 200);
+  assert.equal(fetchSpy.mock.calls.length, 1);
+  const rawBody = String(fetchSpy.mock.calls[0][1]?.body);
+  const { payload } = JSON.parse(rawBody) as { payload: Record<string, unknown> };
+
+  assert.deepEqual(payload.acquisition, {});
+  assert.equal(payload.acquisition_category, "direct_or_unknown");
+  assert.equal(payload.acquisition_evidence, "referer_self_reported");
+  assert.doesNotMatch(rawBody, /alice-secret-token-98765/);
+});

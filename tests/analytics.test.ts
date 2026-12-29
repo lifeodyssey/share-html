@@ -127,15 +127,32 @@ test("browser ingest rejects server-only a2a_request events", async () => {
   expect(f).not.toHaveBeenCalled();
 });
 
-test("additive A2A analytics migration preserves all existing event names and transports without touching RLS or functions", () => {
+test("buildEvent omits Referer when omitReferer is true while preserving default Referer extraction", () => {
+  const req = new Request("https://app.example/a2a", {
+    headers: { referer: "https://alice-secret-token-98765.example/account?private=42" },
+  });
+  const omitted = buildEvent(req, { event_name: "a2a_request", transport: "a2a", omitReferer: true });
+  expect(omitted.acquisition).toEqual({});
+  expect(omitted.acquisition_category).toBe("direct_or_unknown");
+  expect(omitted.acquisition_evidence).toBe("referer_self_reported");
+  expect(JSON.stringify(omitted)).not.toContain("alice-secret-token-98765");
+
+  const kept = buildEvent(req, { event_name: "page_served", transport: "http_api" });
+  expect(kept.acquisition).toEqual({ referrer_domain: "alice-secret-token-98765.example" });
+});
+
+test("additive A2A analytics migration preserves all existing event names and transports atomically without touching RLS or functions", () => {
   const sql = readFileSync(
     new URL("../supabase/migrations/20261229000001_analytics_a2a.sql", import.meta.url),
     "utf8"
   );
   const normalized = sql.replaceAll(/--.*$/gm, "").replaceAll(/\s+/g, " ").trim().toLowerCase();
 
+  expect(normalized.startsWith("begin; ")).toBe(true);
+  expect(normalized.endsWith(" commit;")).toBe(true);
+
   const eventMatch = normalized.match(
-    /alter table public\.analytics_events drop constraint analytics_events_event_name_check;\s*alter table public\.analytics_events add constraint analytics_events_event_name_check check\s*\(\s*event_name in \(([^)]+)\)\s*\);/
+    /^begin;\s*alter table public\.analytics_events drop constraint analytics_events_event_name_check;\s*alter table public\.analytics_events add constraint analytics_events_event_name_check check\s*\(\s*event_name in \(([^)]+)\)\s*\);/
   );
   expect(eventMatch).not.toBeNull();
   const eventNames = eventMatch![1].split(",").map((s) => s.trim().replace(/^'|'$/g, ""));
@@ -159,7 +176,7 @@ test("additive A2A analytics migration preserves all existing event names and tr
   ]);
 
   const transportMatch = normalized.match(
-    /alter table public\.analytics_events drop constraint analytics_events_transport_check;\s*alter table public\.analytics_events add constraint analytics_events_transport_check check\s*\(\s*transport in \(([^)]+)\)\s*\);/
+    /alter table public\.analytics_events drop constraint analytics_events_transport_check;\s*alter table public\.analytics_events add constraint analytics_events_transport_check check\s*\(\s*transport in \(([^)]+)\)\s*\);\s*commit;$/
   );
   expect(transportMatch).not.toBeNull();
   const transports = transportMatch![1].split(",").map((s) => s.trim().replace(/^'|'$/g, ""));

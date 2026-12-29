@@ -67,12 +67,14 @@ export function acquisitionCategory(a: Acquisition): string {
 }
 export type EventInput = {
   event_name: string; transport: Transport; route?: string; event_id?: string; session_id?: string;
-  acquisition?: Acquisition; status?: number; outcome?: string; legacy_source?: string;
+  acquisition?: Acquisition; omitReferer?: boolean; status?: number; outcome?: string; legacy_source?: string;
   mcp_method?: string; mcp_tool?: string; mcp_client?: string;
 };
 export function buildEvent(request: Request, input: EventInput) {
   let referrer_domain: string | undefined;
-  try { referrer_domain = new URL(request.headers.get("referer") ?? "").hostname; } catch { /* No referrer is unknown acquisition. */ }
+  if (!input.omitReferer) {
+    try { referrer_domain = new URL(request.headers.get("referer") ?? "").hostname; } catch { /* No referrer is unknown acquisition. */ }
+  }
   const acquisition = sanitizeAcquisition(input.acquisition ?? { referrer_domain });
   return {
     event_id: input.event_id ?? crypto.randomUUID(), event_name: input.event_name,
