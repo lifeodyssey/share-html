@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Tool } from "../../src/client/webmcp";
 
@@ -748,4 +751,59 @@ test("default-on WebMCP creation attaches sanitized context without a saved pref
   const context = JSON.parse(String((upload?.[1]?.body as FormData).get("analytics")));
   expect(context).toEqual({ session_id: expect.any(String), acquisition: {} });
   expect(localStorage.getItem("sharehtml.analytics.consent")).toBeNull();
+});
+
+test("index.html declares a single valid Chrome WebMCP Origin Trial meta tag in <head> before WebMCP registration", () => {
+  const indexHtmlPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../index.html");
+  const html = readFileSync(indexHtmlPath, "utf8");
+  const doc = new DOMParser().parseFromString(html, "text/html");
+
+  const allOriginTrialMetas = doc.querySelectorAll('meta[http-equiv="origin-trial" i]');
+  const headOriginTrialMetas = doc.head.querySelectorAll('meta[http-equiv="origin-trial" i]');
+  expect(allOriginTrialMetas).toHaveLength(1);
+  expect(headOriginTrialMetas).toHaveLength(1);
+
+  const originTrialMeta = headOriginTrialMetas[0];
+  const webMcpScript = Array.from(doc.querySelectorAll('script[type="module"]')).find((script) =>
+    script.textContent?.includes("/src/client/webmcp.ts")
+  );
+  expect(webMcpScript).toBeDefined();
+  expect(
+    originTrialMeta.compareDocumentPosition(webMcpScript!) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+
+  // Keep the origin-trial meta outside the server-replaceable SEO block so worker route rewrites preserve it.
+  const metaIndex = html.indexOf('http-equiv="origin-trial"');
+  const seoStart = html.indexOf("<!-- share-html:seo:start -->");
+  const seoEnd = html.indexOf("<!-- share-html:seo:end -->");
+  expect(metaIndex).toBeGreaterThan(-1);
+  expect(metaIndex < seoStart || metaIndex > seoEnd).toBe(true);
+
+  const token = originTrialMeta.getAttribute("content") ?? "";
+  expect(token.length).toBeGreaterThan(0);
+
+  // Chrome Origin Trial v2 binary format: 1-byte version + 64-byte signature + 4-byte BE payload length + UTF-8 JSON.
+  const bytes = Buffer.from(token, "base64");
+  expect(bytes.toString("base64")).toBe(token);
+  const HEADER_BYTES = 1 + 64 + 4;
+  expect(bytes.length).toBeGreaterThan(HEADER_BYTES);
+
+  const version = bytes.readUInt8(0);
+  expect(version).toBe(2);
+
+  const payloadLength = bytes.readUInt32BE(65);
+  expect(bytes.length).toBe(HEADER_BYTES + payloadLength);
+
+  const payload = JSON.parse(bytes.subarray(HEADER_BYTES, HEADER_BYTES + payloadLength).toString("utf8")) as {
+    origin?: unknown;
+    feature?: unknown;
+    isSubdomain?: unknown;
+    isThirdParty?: unknown;
+    expiry?: unknown;
+  };
+  expect(payload.origin).toBe("https://sharehtml.dev:443");
+  expect(payload.feature).toBe("WebMCP");
+  expect(payload.isSubdomain === undefined || payload.isSubdomain === false).toBe(true);
+  expect(payload.isThirdParty === undefined || payload.isThirdParty === false).toBe(true);
+  expect(payload.expiry).toBe(1811203200);
 });
