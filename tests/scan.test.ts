@@ -269,22 +269,64 @@ test.each([
   }
 });
 
-// Ordinary store login mentioning payment providers in footer (no banking login, no external submission) -> clean.
-test("scanHtml: ordinary store login with PayPal in payment-acceptance footer stays clean", () => {
-  const html = [
-    "<!doctype html><html><head><title>Northwind Shop — Sign In</title></head><body>",
-    "<h1>Sign in to your store account</h1>",
-    '<form><input type="email" name="email"><input type="password" name="password"><button>Sign In</button></form>',
-    '<a href="#reset">Forgot password?</a>',
-    "<footer>We accept Visa, Mastercard and PayPal</footer>",
-    "</body></html>",
-  ].join("");
+// Ordinary store login mentioning payment providers in footer or standalone <p> inside <form>
+// (no banking login, no external submission) -> clean.
+test.each([
+  [
+    "footer payment notice",
+    [
+      "<!doctype html><html><head><title>Northwind Shop — Sign In</title></head><body>",
+      "<h1>Sign in to your store account</h1>",
+      '<form><input type="email" name="email"><input type="password" name="password"><button>Sign In</button></form>',
+      '<a href="#reset">Forgot password?</a>',
+      "<footer>We accept Visa, Mastercard and PayPal</footer>",
+      "</body></html>",
+    ].join(""),
+  ],
+  [
+    "standalone <p> payment notice inside <form>",
+    [
+      "<!doctype html><html><head><title>Northwind Shop — Sign In</title></head><body>",
+      "<h1>Sign in to your store account</h1>",
+      '<form><input type="email" name="email"><input type="password" name="password"><button>Sign In</button>',
+      "<p>We accept <strong>Visa</strong>, <strong>Mastercard</strong> and <strong>PayPal</strong></p></form>",
+      '<a href="#reset">Forgot password?</a>',
+      "</body></html>",
+    ].join(""),
+  ],
+])("scanHtml: ordinary store login with %s stays clean", (_label, html) => {
   const result = scanHtml(html);
 
   assert.equal(result.status, "clean");
   assert.equal(result.lifecycle, "active");
   assert.equal(result.score, 0);
   assert.equal(result.reasons.find((r) => r.code === "bank_credential_phishing"), undefined);
+});
+
+// Attacker prefixing "We accept" before a bank-login heading or login copy inside <form> must NOT bypass phishing detection.
+test.each([
+  [
+    "raw text 'We accept' before <h1>PayPal Login</h1>",
+    '<form action="https://collector.example/drop">We accept <h1>PayPal Login</h1><input type="password"></form>',
+  ],
+  [
+    "<p>We accept</p> before <h1>PayPal Login</h1>",
+    '<form action="https://collector.example/drop"><p>We accept</p><h1>PayPal Login</h1><input type="password"></form>',
+  ],
+  [
+    "inline 'We accept PayPal Login' inside <form>",
+    '<form action="https://collector.example/drop"><p>We accept PayPal Login</p><input type="password"></form>',
+  ],
+])("scanHtml: preserves bank-login evidence across payment-acceptance prefix (%s)", (_label, formHtml) => {
+  const html = `<!doctype html><html><body>${formHtml}</body></html>`;
+  const result = scanHtml(html);
+
+  assert.equal(result.score, 100);
+  assert.equal(result.status, "blocked");
+  assert.equal(result.lifecycle, "blocked");
+  assert.ok(result.reasons.some((r) => r.code === "external_password_form"));
+  assert.ok(result.reasons.some((r) => r.code === "bank_credential_phishing"));
+  assert.ok(result.reasons.some((r) => r.code === "credential_harvesting_portal"));
 });
 
 // Financial brand inside <title>, <h1>, or <form> with a password input -> blocked.
@@ -410,20 +452,67 @@ test("scanHtml: Indonesian gambling doorway with Kunjungi situs and slot/wagerin
 });
 
 // Self-contained play-money game stays clean structurally (zero promotional outbound links),
-// including when linking only to standard documentation/asset hosts.
-test("scanHtml: self-contained play-money casino game with zero promo links stays clean", () => {
-  const html = [
-    "<!doctype html><html><head><title>Play Money Online Casino Demo</title>",
-    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">',
-    "</head><body><p>Virtual online casino credits: 1,000.</p>",
-    '<a href="https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API">Canvas docs</a>',
-    "<button>Spin Slot</button></body></html>",
-  ].join("");
+// including when linking to standard documentation/asset hosts or unrelated attribution hosts
+// whose names merely contain substrings like `spin` (`spine`), `bet` (`beta`), or `slot` (`sloth`).
+test.each([
+  [
+    "MDN documentation link",
+    [
+      "<!doctype html><html><head><title>Play Money Online Casino Demo</title>",
+      '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">',
+      "</head><body><p>Virtual online casino credits: 1,000.</p>",
+      '<a href="https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API">Canvas docs</a>',
+      "<button>Spin Slot</button></body></html>",
+    ].join(""),
+  ],
+  [
+    "spine.example animation credits attribution link",
+    [
+      "<!doctype html><html><head><title>Play Money Online Casino Demo</title></head><body>",
+      "<p>Play-money demo only. No deposits, no withdrawals, no real prizes.</p>",
+      '<a href="https://spine.example/about">Animation credits</a>',
+      "<button>Spin</button></body></html>",
+    ].join(""),
+  ],
+  [
+    "beta.example and sloth.example attribution links",
+    [
+      "<!doctype html><html><head><title>Play Money Online Casino Demo</title></head><body>",
+      "<p>Virtual casino sandbox with no real money.</p>",
+      '<a href="https://beta.example/docs">Engine docs</a>',
+      '<a href="https://sloth.example/credits">Audio credits</a>',
+      "</body></html>",
+    ].join(""),
+  ],
+])("scanHtml: self-contained play-money casino demo with %s stays clean", (_label, html) => {
   const result = scanHtml(html);
 
   assert.equal(result.status, "clean");
   assert.equal(result.lifecycle, "active");
   assert.equal(result.score, 0);
+});
+
+// Real gambling doorways with token-bounded gambling hostnames or wagering CTA anchors are detected.
+test.each([
+  [
+    "token-bounded play-spin88.example hostname",
+    '<!doctype html><html><head><title>Online Casino Portal</title></head><body><a href="https://play-spin88.example/start">Enter</a></body></html>',
+  ],
+  [
+    "token-bounded slot-bonus.example hostname",
+    '<!doctype html><html><head><title>Slot Bonus Hub</title></head><body><a href="https://slot-bonus.example/offers">View</a></body></html>',
+  ],
+  [
+    "wagering CTA anchor ('Deposit & Play Slots') on generic hostname",
+    '<!doctype html><html><head><title>Online Casino Guide</title></head><body><a href="https://promo-hub.example/welcome">Deposit &amp; Play Slots</a></body></html>',
+  ],
+])("scanHtml: gambling doorway with %s is blocked", (_label, html) => {
+  const result = scanHtml(html);
+
+  assert.equal(result.status, "blocked");
+  assert.equal(result.lifecycle, "blocked");
+  assert.ok(result.reasons.some((r) => r.code === "gambling_slot_doorway"));
+  assert.ok(result.reasons.some((r) => r.code === "gambling_promo_outbound"));
 });
 
 // Synthetic Turkish Mod APK doorway & source=bib bulk spam -> flagged / blocked.
