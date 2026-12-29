@@ -50,13 +50,14 @@ import {
   marketingPageForPath,
   type MarketingPage,
 } from "../shared/marketing";
+import { SITE_ORIGIN } from "../shared/origins";
 import { SessionContext, useSession } from "./session";
 import { router } from "./router";
 import "./theme.css";
 import "./styles.css";
 import { trackBrowserEvent } from "./analytics";
 
-const PUBLIC_SITE_ORIGIN = "https://sharehtml.zhenjia.dev";
+const PUBLIC_SITE_ORIGIN = SITE_ORIGIN;
 const HOME_TITLE = "Share HTML — Upload and Share Sandboxed HTML Previews";
 const HOME_DESCRIPTION = "Upload one self-contained HTML file and share it in a sandboxed preview with an unlisted public link or an access-key-protected private link.";
 

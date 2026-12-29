@@ -1,3 +1,4 @@
+import { MCP_ENDPOINT, SITE_ORIGIN } from "../shared/origins";
 import { analyticsRoute, uploadAnalyticsContext } from "./analytics";
 
 type ToolResult = { isError?: boolean; [key: string]: unknown };
@@ -77,10 +78,10 @@ export function webMcpTools(): Tool[] {
             text: [
               "# Share HTML",
               "",
-              "Canonical origin: https://sharehtml.zhenjia.dev",
-              "OpenAPI: https://sharehtml.zhenjia.dev/openapi.json",
-              "AI guide: https://sharehtml.zhenjia.dev/llms.txt",
-              "MCP endpoint: https://sharehtml.zhenjia.dev/mcp",
+              `Canonical origin: ${SITE_ORIGIN}`,
+              `OpenAPI: ${SITE_ORIGIN}/openapi.json`,
+              `AI guide: ${SITE_ORIGIN}/llms.txt`,
+              `MCP endpoint: ${MCP_ENDPOINT}`,
               "",
               "Visibility: public_unlisted or private_link.",
               "Create private links with multipart visibility=private_link; the response includes accessKey and share.share_url includes it in a client-side #key= fragment.",

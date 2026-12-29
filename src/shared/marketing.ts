@@ -1,4 +1,4 @@
-import { MCP_ENDPOINT } from "./origins.ts";
+import { MCP_ENDPOINT, SITE_ORIGIN } from "./origins.ts";
 
 export type MarketingLink = {
   label: string;
@@ -84,7 +84,7 @@ export const MARKETING_PAGES: MarketingPage[] = [
         paragraphs: [
           "Save the page as a self-contained .html or .htm file, upload it, then copy the wrapper link. Anonymous shares expire after 365 days; signing in lets you keep and delete your shares.",
         ],
-        code: "curl -X POST https://sharehtml.zhenjia.dev/api/shares \\\n  -F 'file=@page.html' \\\n  -F 'title=Prototype review'",
+        code: `curl -X POST ${SITE_ORIGIN}/api/shares \\\n  -F 'file=@page.html' \\\n  -F 'title=Prototype review'`,
       },
       {
         title: "When this is a good fit",
@@ -124,7 +124,7 @@ export const MARKETING_PAGES: MarketingPage[] = [
         paragraphs: [
           "Set visibility to private_link. The response contains accessKey and a share.share_url with the same secret in its fragment. Do not paste either value into logs, issue trackers, or public agent transcripts.",
         ],
-        code: "curl -X POST https://sharehtml.zhenjia.dev/api/shares \\\n  -F 'file=@page.html' \\\n  -F 'visibility=private_link'",
+        code: `curl -X POST ${SITE_ORIGIN}/api/shares \\\n  -F 'file=@page.html' \\\n  -F 'visibility=private_link'`,
       },
       {
         title: "Security boundary",

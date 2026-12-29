@@ -67,7 +67,7 @@ export async function waitForIndexNowKey({
 async function main() {
   const dryRun = process.argv.includes("--dry-run");
   const originArg = process.argv.find((arg) => arg.startsWith("--origin="));
-  const origin = originArg?.slice("--origin=".length) || "https://sharehtml.zhenjia.dev";
+  const origin = originArg?.slice("--origin=".length) || "https://sharehtml.dev";
   const key = process.env.INDEXNOW_KEY?.trim();
   if (!key && !dryRun) {
     throw new Error("INDEXNOW_KEY is required. Generate 8-128 allowed characters and configure the same Worker secret first.");

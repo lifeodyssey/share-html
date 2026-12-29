@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- share-html:seo:start -->
     <meta name="description" content="Upload one self-contained HTML file and share it in a sandboxed preview with an unlisted public link or an access-key-protected private link." />
-    <link rel="canonical" href="https://sharehtml.zhenjia.dev/" />
+    <link rel="canonical" href="https://sharehtml.dev/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Share HTML" />
-    <meta property="og:url" content="https://sharehtml.zhenjia.dev/" />
+    <meta property="og:url" content="https://sharehtml.dev/" />
     <meta property="og:title" content="Share HTML — Upload and Share Sandboxed HTML Previews" />
     <meta property="og:description" content="Upload one HTML file and share it with an unlisted public link or an access-key-protected private link." />
-    <meta property="og:image" content="https://sharehtml.zhenjia.dev/og.png" />
+    <meta property="og:image" content="https://sharehtml.dev/og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:type" content="image/png" />
@@ -20,7 +20,7 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Share HTML — Upload and Share Sandboxed HTML Previews" />
     <meta name="twitter:description" content="Share one HTML file with an unlisted public link or an access-key-protected private link." />
-    <meta name="twitter:image" content="https://sharehtml.zhenjia.dev/og.png" />
+    <meta name="twitter:image" content="https://sharehtml.dev/og.png" />
     <meta name="twitter:image:alt" content="Share HTML: one HTML file, one sandboxed link" />
     <script type="application/ld+json">
     {
@@ -28,17 +28,19 @@
       "@graph": [
         {
           "@type": "WebSite",
-          "@id": "https://sharehtml.zhenjia.dev/#website",
-          "url": "https://sharehtml.zhenjia.dev/",
+          "@id": "https://sharehtml.dev/#website",
+          "url": "https://sharehtml.dev/",
           "name": "Share HTML",
-          "description": "Upload and share sandboxed previews of self-contained HTML files."
+          "description": "Upload and share sandboxed previews of self-contained HTML files.",
+          "sameAs": ["https://github.com/lifeodyssey/share-html"]
         },
         {
           "@type": "WebApplication",
-          "@id": "https://sharehtml.zhenjia.dev/#app",
-          "url": "https://sharehtml.zhenjia.dev/",
+          "@id": "https://sharehtml.dev/#app",
+          "url": "https://sharehtml.dev/",
           "name": "Share HTML",
-          "isPartOf": { "@id": "https://sharehtml.zhenjia.dev/#website" },
+          "isPartOf": { "@id": "https://sharehtml.dev/#website" },
+          "sameAs": ["https://github.com/lifeodyssey/share-html"],
           "applicationCategory": "DeveloperApplication",
           "operatingSystem": "Any operating system with a modern web browser",
           "offers": { "@type": "Offer", "price": 0, "priceCurrency": "USD" },
@@ -51,7 +53,7 @@
           ],
           "softwareHelp": {
             "@type": "CreativeWork",
-            "url": "https://sharehtml.zhenjia.dev/llms.txt"
+            "url": "https://sharehtml.dev/llms.txt"
           }
         }
       ]
@@ -77,11 +79,11 @@
         </ul>
         <h2>Create a share with the API</h2>
         <pre><code># Public unlisted (the default)
-curl -X POST https://sharehtml.zhenjia.dev/api/shares \
+curl -X POST https://sharehtml.dev/api/shares \
   -F "file=@page.html" -F "title=My page"
 
 # Access-key-protected private link
-curl -X POST https://sharehtml.zhenjia.dev/api/shares \
+curl -X POST https://sharehtml.dev/api/shares \
   -F "file=@page.html" -F "visibility=private_link"
 # The private response includes accessKey and a share_url with #key=...</code></pre>
         <p>Read the <a href="/openapi.json">OpenAPI description</a>, <a href="/llms.txt">AI-readable guide</a>, or <a href="/.well-known/webmcp.json">WebMCP manifest</a>. MCP is available at <a href="/mcp">/mcp</a>.</p>

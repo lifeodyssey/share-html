@@ -1,11 +1,11 @@
 # Share HTML
 
-Usage research is available at [`/report/0923`](https://sharehtml.zhenjia.dev/report/0923). The September 23, 2026 report uses a frozen snapshot and publishes only aggregated findings and anonymized use cases.
+Usage research is available at [`/report/0923`](https://sharehtml.dev/report/0923). The September 23, 2026 report uses a frozen snapshot and publishes only aggregated findings and anonymized use cases.
 
 First-party analytics separates browser reports, HTTP/MCP business outcomes, acquisition signals, and bot evidence. See the [measurement contract](docs/analytics/measurement-contract.md) and [operations guide](docs/analytics/operations.md) for analytics preferences, data limits, retention, and GA4 configuration. Apply the analytics migrations before deploying with `ANALYTICS_ENABLED=true`. Browser analytics is enabled by default when the service is enabled and can be turned off in Analytics preferences; existing opt-outs, DNT/GPC, and unreadable preference storage prevent collection. Eligible browser events use the separate Share HTML GA4 property; enhanced measurement is disabled and private share pages do not send Google events.
 
 <p align="center">
-  <a href="https://sharehtml.zhenjia.dev">
+  <a href="https://sharehtml.dev">
     <img src="./public/logo.svg" alt="Share HTML logo" width="112" height="112">
   </a>
 </p>
@@ -15,7 +15,7 @@ First-party analytics separates browser reports, HTTP/MCP business outcomes, acq
 </p>
 
 <p align="center">
-  <a href="https://sharehtml.zhenjia.dev"><img alt="Live site" src="https://img.shields.io/badge/live-sharehtml.zhenjia.dev-E85D3F?style=flat-square"></a>
+  <a href="https://sharehtml.dev"><img alt="Live site" src="https://img.shields.io/badge/live-sharehtml.dev-E85D3F?style=flat-square"></a>
   <a href="https://github.com/lifeodyssey/share-html"><img alt="Source on GitHub" src="https://img.shields.io/badge/source-GitHub-26322F?style=flat-square&logo=github"></a>
   <a href="https://github.com/lifeodyssey/share-html/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/lifeodyssey/share-html/ci.yml?branch=main&style=flat-square&label=CI"></a>
   <img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white">
@@ -25,7 +25,9 @@ First-party analytics separates browser reports, HTTP/MCP business outcomes, acq
 
 ## Links
 
-- Live app: [https://sharehtml.zhenjia.dev](https://sharehtml.zhenjia.dev)
+- Live app: [https://sharehtml.dev](https://sharehtml.dev)
+- Public preview origin: `https://v.sharehtml.dev` (isolated subdomain for public-unlisted `/v/:slug/` renders; private-link previews stay on `https://sharehtml.dev` for host-only grant cookies)
+- Legacy domain: `https://sharehtml.zhenjia.dev` (301 permanent redirects for browser/discovery routes; machine `/api/*`, `/mcp`, `/a2a` endpoints remain served non-breakingly)
 - GitHub repo: [https://github.com/lifeodyssey/share-html](https://github.com/lifeodyssey/share-html)
 - Workers fallback: [https://share-html.zhenjiazhou0127.workers.dev](https://share-html.zhenjiazhou0127.workers.dev)
 
@@ -68,7 +70,7 @@ Each upload also chooses one visibility:
 Create a public-unlisted share (the default):
 
 ```bash
-curl -X POST https://sharehtml.zhenjia.dev/api/shares \
+curl -X POST https://sharehtml.dev/api/shares \
   -F 'file=@page.html' \
   -F 'title=My page'
 ```
@@ -76,7 +78,7 @@ curl -X POST https://sharehtml.zhenjia.dev/api/shares \
 Create a private link:
 
 ```bash
-curl -X POST https://sharehtml.zhenjia.dev/api/shares \
+curl -X POST https://sharehtml.dev/api/shares \
   -F 'file=@page.html' \
   -F 'visibility=private_link'
 ```
@@ -95,7 +97,7 @@ Both success responses use the same shape:
 `accessKey` is `null` for `public_unlisted`. To unlock a private link without the browser wrapper:
 
 ```bash
-curl -X POST https://sharehtml.zhenjia.dev/api/shares/SLUG/access \
+curl -X POST https://sharehtml.dev/api/shares/SLUG/access \
   -H 'content-type: application/json' \
   --data '{"accessKey":"PRIVATE_ACCESS_KEY"}'
 ```
@@ -122,14 +124,14 @@ The first-party homepage and discovery documentation opt into search indexing an
 
 The product now has four crawlable, first-party entry pages rather than relying on discovery files alone:
 
-- [`/html-preview`](https://sharehtml.zhenjia.dev/html-preview) explains the single-file preview boundary and includes an upload CTA.
-- [`/private-html-sharing`](https://sharehtml.zhenjia.dev/private-html-sharing) explains access-key privacy and its limits.
-- [`/examples`](https://sharehtml.zhenjia.dev/examples) offers three self-contained files that can be preloaded into the uploader.
-- [`/agents`](https://sharehtml.zhenjia.dev/agents) provides working MCP, HTTP, OpenAPI, WebMCP, Skill, and A2A entry points.
+- [`/html-preview`](https://sharehtml.dev/html-preview) explains the single-file preview boundary and includes an upload CTA.
+- [`/private-html-sharing`](https://sharehtml.dev/private-html-sharing) explains access-key privacy and its limits.
+- [`/examples`](https://sharehtml.dev/examples) offers three self-contained files that can be preloaded into the uploader.
+- [`/agents`](https://sharehtml.dev/agents) provides working MCP, HTTP, OpenAPI, WebMCP, Skill, and A2A entry points.
 
 Only these pages and the homepage are submitted in `sitemap.xml`. Uploaded `/s/:slug` and `/v/:slug/` URLs remain noindex and are excluded from every discovery submission. Wrapper pages include a visible “Share your HTML” CTA; its `source=shared_preview` value is stored only in the existing `created` event metadata alongside `visibility`, which makes product-led activation measurable without adding a new tracking service.
 
-The canonical official MCP Registry identity is **`dev.zhenjia/share-html`**, authenticated by an Ed25519 public key published in `zhenjia.dev` DNS. Its descriptor is [`server.json`](./server.json), and its homepage link points agents to the live integration guide at `/agents`. The remote itself stays on the production `workers.dev` machine endpoint; human-facing pages and canonical URLs remain on `sharehtml.zhenjia.dev`. This split prevents Free-plan Bot Fight Mode on the branded zone from rejecting legitimate data-center MCP clients.
+The canonical official MCP Registry identity is **`dev.zhenjia/share-html`**, authenticated by an Ed25519 public key published in `zhenjia.dev` DNS. Its descriptor is [`server.json`](./server.json), and its homepage link points agents to the live integration guide at `/agents`. The remote itself stays on the production `workers.dev` machine endpoint; human-facing pages and canonical URLs live on `sharehtml.dev`. This split prevents Free-plan Bot Fight Mode on the branded zone from rejecting legitimate data-center MCP clients.
 
 The manual `Publish MCP Registry metadata` workflow verifies the live manifest and MCP tool list, publishes the branded identity with the `production` Environment secret `MCP_REGISTRY_PRIVATE_KEY`, verifies the exact Registry projection, and only then marks the legacy `io.github.lifeodyssey/share-html` identity as deprecated with a migration message. Registry versions cannot currently be unpublished, so the workflow is deliberately idempotent and requires typing `publish-dev-zhenjia` after the production endpoint has been deployed and verified. Never place the DNS authentication private key in the repository, Worker configuration, logs, or workflow artifacts.
 
@@ -187,7 +189,7 @@ Apply all Supabase migrations in filename order. For an existing deployment, app
 
 Before applying `0003`, audit existing `profiles.role = 'admin'` rows against the authoritative admin allowlist and reset any unexpected rows. The migration closes the old table-wide browser `UPDATE` grant and limits self-service profile edits to `display_name`, but it cannot determine whether an already-stored admin role is legitimate.
 
-For production magic links, add `https://sharehtml.zhenjia.dev` to the Supabase Auth site URL and redirect allow list.
+For production magic links, add `https://sharehtml.dev` (and retain `https://sharehtml.zhenjia.dev` during transition) to the Supabase Auth site URL and redirect allow list.
 
 The Cloudflare Email Service hook and `sharehtml@zhenjia.dev` sender setup notes live in [`docs/email/auth-email-setup.md`](./docs/email/auth-email-setup.md).
 
@@ -213,7 +215,7 @@ npm run deploy
 
 The Worker is configured with:
 
-- Custom domain: `sharehtml.zhenjia.dev`
+- Custom domains: `sharehtml.dev` (canonical app), `www.sharehtml.dev` (301 redirect), `v.sharehtml.dev` (isolated public preview), `sharehtml.zhenjia.dev` (legacy 301 redirect + non-breaking API/MCP/A2A/auth-hook passthrough)
 - Workers fallback: `share-html.zhenjiazhou0127.workers.dev`
 - R2 bucket: `share-html-prod`
 

@@ -184,7 +184,7 @@ export async function createShareRecord(
   const accessKey = visibility === "private_link" ? createShareAccessKey() : null;
   const accessKeyHash = accessKey ? await hashShareAccessKey(accessKey, env) : null;
   const contentHash = await sha256Hex(html);
-  const scan = scanHtml(html);
+  const scan = scanHtml(html, { source });
   const now = new Date();
   const expiresAt = user ? null : new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000).toISOString();
   const cleanedTitle = cleanTitle(title, html);

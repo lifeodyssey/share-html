@@ -8,10 +8,10 @@
     "url": "https://github.com/lifeodyssey/share-html",
     "source": "github"
   },
-  "websiteUrl": "https://sharehtml.zhenjia.dev/agents",
+  "websiteUrl": "https://sharehtml.dev/agents",
   "icons": [
     {
-      "src": "https://sharehtml.zhenjia.dev/logo.svg",
+      "src": "https://sharehtml.dev/logo.svg",
       "mimeType": "image/svg+xml",
       "sizes": ["any"]
     }
