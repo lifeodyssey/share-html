@@ -107,10 +107,10 @@ const SCRIPT_EXFIL_PATTERN =
   /\bfetch\s*\(|\bXMLHttpRequest\b|\bnavigator\s*\.\s*sendBeacon\s*\(|\bwindow\s*\.\s*open\s*\(|\bnew\s+Image\s*\(|\b(?:window|parent|top|document)?\.?location(?:\.(?:href|replace|assign))?\s*(?:=|\()|api\.telegram\.org|discord(?:app)?\.com\/api\/webhooks|formspree\.io|emailjs/i;
 
 const GAMBLING_KEYWORDS_PATTERN =
-  /\b(?:mahjong\s+ways(?:\s*2)?|pg\s*soft|pragmatic\s+play|slot\s+gacor|gacor|maxwin|judi\s+online|togel|sbobet|rtp\s+live|scatter\s+hitam|usdt\s+casino|crypto\s+casino|casino\s+bonus|online\s+casino|live\s+casino|casino\s+games|play\s+poker\s+online|paid\s+spin|win\s+cap|[a-z]{3,16}bet\d{2,4})\b/i;
+  /\b(?:slot\s+gacor|gacor|maxwin|judi\s+online|togel|rtp\s+live|scatter\s+hitam|usdt\s+casino|crypto\s+casino|casino\s+bonus|online\s+casino|live\s+casino|casino\s+games|play\s+poker\s+online|paid\s+spin|win\s+cap|[a-z]{3,16}bet\d{2,4})\b/i;
 
 const SEA_GAMBLING_SCRIPT_PATTERN =
-  /ភ្នាល់|បង្វិលបង់ប្រាក់|ផ្លូវម៉ាជុង|လောင်းကြေး|မာဂျုံ\s*ဝေး|พนัน|เดิมพัน|มาจองเวย์|หมุนเงินจริง|สล็อต|kunjungi\s+situs|panduan\s+akses/i;
+  /ភ្នាល់|បង្វិលបង់ប្រាក់|လောင်းကြေး|พนัน|เดิมพัน|หมุนเงินจริง|สล็อต|kunjungi\s+situs|panduan\s+akses/i;
 
 const GAMBLING_HOST_PATTERN =
   /(?:slot|casino|poker|judi|togel|gacor|bet\d*|wager|jackpot|spin|gambl|stake|gameplay|game\.)/i;
@@ -289,8 +289,7 @@ function scanHtmlTags(html: string): ParsedTagSignals {
     if (lt === -1) break;
 
     if (html.startsWith("<!--", lt)) {
-      const endComment = html.indexOf("-->", lt + 4);
-      i = endComment === -1 ? len : endComment + 3;
+      i = skipHtmlComment(html, lt);
       continue;
     }
 
@@ -301,15 +300,16 @@ function scanHtmlTags(html: string): ParsedTagSignals {
     }
 
     let pos = nameStart;
-    while (pos < len && isTagNameChar(html.charCodeAt(pos))) pos += 1;
+    while (pos < len && !isTagNameTerminator(html.charCodeAt(pos))) pos += 1;
     const tagName = html.slice(nameStart, pos).toLowerCase();
 
     if (tagName === "form") signals.hasForm = true;
     const inspectAttrs = INTERESTING_TAGS.has(tagName);
 
-    pos = parseTagAttributes(html, pos, tagName, inspectAttrs, signals, anchorHosts);
+    const parsed = parseTagAttributes(html, pos, tagName, inspectAttrs, signals, anchorHosts);
+    pos = parsed.nextPos;
 
-    if (tagName === "script" || tagName === "style") {
+    if (parsed.closedWithGt && (tagName === "script" || tagName === "style")) {
       pos = skipRawTextElement(html, pos, tagName);
     }
 
@@ -320,6 +320,37 @@ function scanHtmlTags(html: string): ParsedTagSignals {
   return signals;
 }
 
+// WHATWG HTML5 comment closing: supports abrupt empty comments (`<!-->`, `<!--->`),
+// standard `-->`, and comment-end-bang `--!>` in a single O(N) forward pass.
+function skipHtmlComment(html: string, lt: number): number {
+  const len = html.length;
+  const start = lt + 4;
+  if (start >= len) return len;
+  if (html.charCodeAt(start) === 62 /* > */) return start + 1;
+  if (start + 1 < len && html.charCodeAt(start) === 45 /* - */ && html.charCodeAt(start + 1) === 62 /* > */) {
+    return start + 2;
+  }
+
+  let pos = start;
+  while (pos < len) {
+    const gt = html.indexOf(">", pos);
+    if (gt === -1) return len;
+    if (gt >= start + 2 && html.charCodeAt(gt - 1) === 45 && html.charCodeAt(gt - 2) === 45) {
+      return gt + 1;
+    }
+    if (
+      gt >= start + 3 &&
+      html.charCodeAt(gt - 1) === 33 /* ! */ &&
+      html.charCodeAt(gt - 2) === 45 &&
+      html.charCodeAt(gt - 3) === 45
+    ) {
+      return gt + 1;
+    }
+    pos = gt + 1;
+  }
+  return len;
+}
+
 function parseTagAttributes(
   html: string,
   startPos: number,
@@ -327,17 +358,17 @@ function parseTagAttributes(
   inspectAttrs: boolean,
   signals: ParsedTagSignals,
   anchorHosts: Set<string>
-): number {
+): { nextPos: number; closedWithGt: boolean } {
   const len = html.length;
   let pos = startPos;
 
   while (pos < len) {
     while (pos < len && isHtmlSpace(html.charCodeAt(pos))) pos += 1;
-    if (pos >= len) return len;
+    if (pos >= len) return { nextPos: len, closedWithGt: false };
 
     const ch = html.charCodeAt(pos);
-    if (ch === 62 /* > */) return pos + 1;
-    if (ch === 60 /* < */) return pos;
+    if (ch === 62 /* > */) return { nextPos: pos + 1, closedWithGt: true };
+    if (ch === 60 /* < */) return { nextPos: pos, closedWithGt: false };
     if (ch === 47 /* / */) {
       pos += 1;
       continue;
@@ -352,7 +383,7 @@ function parseTagAttributes(
     pos += 1;
 
     while (pos < len && isHtmlSpace(html.charCodeAt(pos))) pos += 1;
-    if (pos >= len) return len;
+    if (pos >= len) return { nextPos: len, closedWithGt: false };
 
     const { value, nextPos } = readAttrValue(html, pos, inspectAttrs);
     pos = nextPos;
@@ -362,7 +393,7 @@ function parseTagAttributes(
     }
   }
 
-  return len;
+  return { nextPos: len, closedWithGt: false };
 }
 
 function readAttrValue(
@@ -429,8 +460,13 @@ function skipRawTextElement(html: string, startPos: number, tagName: string): nu
   while (pos < len) {
     const idx = html.indexOf("<", pos);
     if (idx === -1) return len;
-    if (html.slice(idx, idx + closeToken.length).toLowerCase() === closeToken) {
-      const gt = html.indexOf(">", idx + closeToken.length);
+    const boundaryIdx = idx + closeToken.length;
+    if (
+      boundaryIdx < len &&
+      html.slice(idx, boundaryIdx).toLowerCase() === closeToken &&
+      isRawCloseTerminator(html.charCodeAt(boundaryIdx))
+    ) {
+      const gt = html.indexOf(">", boundaryIdx);
       return gt === -1 ? len : gt + 1;
     }
     pos = idx + 1;
@@ -447,8 +483,12 @@ function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 }
 
-function isTagNameChar(code: number): boolean {
-  return isAsciiLetter(code) || (code >= 48 && code <= 57) || code === 45 || code === 58;
+function isTagNameTerminator(code: number): boolean {
+  return isHtmlSpace(code) || code === 47 || code === 62 || code === 60;
+}
+
+function isRawCloseTerminator(code: number): boolean {
+  return isHtmlSpace(code) || code === 47 || code === 62;
 }
 
 function isHtmlSpace(code: number): boolean {

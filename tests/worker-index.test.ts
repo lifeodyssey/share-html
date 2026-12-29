@@ -440,6 +440,18 @@ test("legacy sharehtml.zhenjia.dev does NOT 301 machine/API endpoints (/api/*, /
   );
   assert.equal(apiConfig.status, 200);
 
+  // GET static IndexNow verification key -> 200 (NOT 301)
+  env.ASSETS.fetch = vi.fn(async () => new Response("3c83b82ef780d38aa4ac0c43116d705c", {
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  }));
+  const indexNowRes = await worker.fetch(
+    new Request("https://sharehtml.zhenjia.dev/3c83b82ef780d38aa4ac0c43116d705c.txt"),
+    env,
+    makeCtx()
+  );
+  assert.equal(indexNowRes.status, 200);
+  assert.equal(await indexNowRes.text(), "3c83b82ef780d38aa4ac0c43116d705c");
+
   // POST /api/auth/supabase/send-email -> 500 missing binding (NOT 301)
   const authHook = await worker.fetch(
     new Request("https://sharehtml.zhenjia.dev/api/auth/supabase/send-email", { method: "POST", body: "{}" }),
