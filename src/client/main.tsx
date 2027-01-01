@@ -56,6 +56,12 @@ import { router } from "./router";
 import "./theme.css";
 import "./styles.css";
 import { trackBrowserEvent } from "./analytics";
+import {
+  DEFAULT_ANON_MAX_BYTES,
+  DEFAULT_USER_MAX_BYTES,
+  validateUploadFile,
+  type UploadValidationLimits,
+} from "../shared/upload";
 
 const PUBLIC_SITE_ORIGIN = SITE_ORIGIN;
 const HOME_TITLE = "Share HTML — Upload and Share Sandboxed HTML Previews";
@@ -595,6 +601,11 @@ function UploadPanel() {
   const { session } = useSession();
   const navigate = useNavigate();
   const uploadMutation = useUploadShare();
+  const { data: appConfig } = useConfig();
+  const uploadLimits: UploadValidationLimits = {
+    anonMaxBytes: appConfig?.maxAnonUploadBytes ?? DEFAULT_ANON_MAX_BYTES,
+    userMaxBytes: appConfig?.maxUserUploadBytes ?? DEFAULT_USER_MAX_BYTES,
+  };
 
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
@@ -675,6 +686,11 @@ function UploadPanel() {
       setValidationError("Choose an HTML file first.");
       return;
     }
+    const fileError = validateUploadFile(file, uploadLimits, Boolean(session));
+    if (fileError) {
+      setValidationError(fileError);
+      return;
+    }
     setValidationError("");
     uploadMutation.mutate({
       file,
@@ -727,7 +743,11 @@ function UploadPanel() {
             exampleController.current?.abort();
             exampleController.current = null;
             setExampleStatus("");
-            setFile(e.target.files?.[0] ?? null);
+            const picked = e.target.files?.[0] ?? null;
+            setFile(picked);
+            // Reject doomed uploads before any network round-trip; the
+            // worker still enforces the same limits server-side.
+            setValidationError(picked ? validateUploadFile(picked, uploadLimits, Boolean(session)) ?? "" : "");
           }}
           className="sr-only"
         />

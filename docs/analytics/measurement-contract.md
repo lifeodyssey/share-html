@@ -16,6 +16,8 @@ Same-origin `POST /api/analytics/events`, `Content-Type: application/json`, matc
 
 Ordinary browser events allowlisted: `page_view`, `upload_started`, `upload_failed`, `share_link_copied`. The same bounded, rate-limited endpoint separately allows preference-eligible `webmcp_available`, `webmcp_registered`, `webmcp_call`, `webmcp_result` with the strict combinations below. UUID `event_id` is globally idempotent; UUID `session_id` denotes a sessionStorage tab session, never a person. All are client self-reports. Uploads may include JSON form field `analytics` with `{session_id, acquisition}`; invalid analytics never blocks upload. `source`, `medium`, `campaign` accept lowercase `[a-z0-9_-]` tokens, maximum 64 characters; referrer is a domain only. Everything else is dropped. Routes are allowlisted; `/s/<slug>` and `/v/<slug>/...` become `/s/:slug`, `/v/:slug`; unknown routes become `other`. No title, HTML, filename, raw IP/UA, key, claim/auth token, slug, full referrer URL, or arbitrary query parameter is stored in the new telemetry.
 
+`upload_failed` events may carry one optional `error_code` classifying the failure: `413` (oversized), `422` (invalid file/content), `429` (rate limited), `500` (any server 5xx), `4xx_other` (any other HTTP error), or `network` (no HTTP response at all). Any other value, or `error_code` on any other event, is rejected with 400. The enum is stored raw-events-only in `analytics_events.error_code` (90-day retention) and never enters daily rollup keys; it reveals the server's rejection class, not file content, title, or identity. The same `error_code` value is sent as a GA4 event parameter when browser GA is eligible; report it by registering `error_code` as an event-scoped custom dimension in the GA4 console.
+
 The browser endpoint returns 204 on accepted or disabled telemetry; 400 invalid body; 403 origin; 413 oversized; 415 content type; 429 rate limit; 503 unavailable storage. The atomic PostgreSQL RPC limits 30 events per tab-session per minute and 120 per daily HMAC IP abuse bucket per minute across Worker isolates. Retries consume rate allowance, but duplicate event IDs never create additional event rows. Abuse buckets are separate from analytics, expire after one day via maintenance, and are never a people metric. Non-browser clients can forge Origin/session IDs; rate limits mitigate pollution, not establish identity.
 
 ## Independent dimensions and evidence
@@ -50,6 +52,8 @@ where jobid=(select jobid from cron.job where jobname='share-html-analytics-main
 order by start_time desc limit 10;
 select event_name, transport, actor_category, count(*) from public.analytics_events group by 1,2,3;
 ```
+
+Server-rejected uploads (HTTP 413/422/429 before any share row exists) additionally emit one structured `upload_rejected` console warning in Workers observability, recording only the rejection reason, status, byte size, an authenticated flag, and the same HMAC-hashed IP/UA identifiers used for rate limiting. No filename, title, slug, HTML content or raw network identifier is logged. These console logs are diagnostic noise with no retention or cardinality contract and never enter analytics tables.
 
 No GA Measurement Protocol requests originate from the server. If enabled separately, browser GA4 remains a separate, preference/privacy-dependent data source and is never injected into uploaded `/v` HTML. Historical traffic without this instrumentation remains unknown.
 

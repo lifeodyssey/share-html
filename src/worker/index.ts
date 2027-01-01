@@ -1,4 +1,5 @@
 import { ingestBrowserEvent, trackEvent } from "./analytics.ts";
+import { maxUploadBytes } from "./config.ts";
 import {
   errorMessage,
   escapeHtml,
@@ -151,7 +152,9 @@ export default {
           supabaseUrl: env.SUPABASE_URL,
           supabasePublishableKey: env.SUPABASE_PUBLISHABLE_KEY,
           analyticsEnabled: env.ANALYTICS_ENABLED === "true",
-          ga4MeasurementId: env.GA4_AUTOMATIC_EVENTS_DISABLED === "true" && /^G-[A-Z0-9]{4,20}$/.test(env.GA4_MEASUREMENT_ID ?? "") ? env.GA4_MEASUREMENT_ID : undefined
+          ga4MeasurementId: env.GA4_AUTOMATIC_EVENTS_DISABLED === "true" && /^G-[A-Z0-9]{4,20}$/.test(env.GA4_MEASUREMENT_ID ?? "") ? env.GA4_MEASUREMENT_ID : undefined,
+          maxAnonUploadBytes: maxUploadBytes(env, false),
+          maxUserUploadBytes: maxUploadBytes(env, true)
         });
       }
 
@@ -350,7 +353,9 @@ async function injectConfig(
     supabaseUrl: env.SUPABASE_URL,
     supabasePublishableKey: env.SUPABASE_PUBLISHABLE_KEY,
           analyticsEnabled: env.ANALYTICS_ENABLED === "true",
-          ga4MeasurementId: env.GA4_AUTOMATIC_EVENTS_DISABLED === "true" && /^G-[A-Z0-9]{4,20}$/.test(env.GA4_MEASUREMENT_ID ?? "") ? env.GA4_MEASUREMENT_ID : undefined
+          ga4MeasurementId: env.GA4_AUTOMATIC_EVENTS_DISABLED === "true" && /^G-[A-Z0-9]{4,20}$/.test(env.GA4_MEASUREMENT_ID ?? "") ? env.GA4_MEASUREMENT_ID : undefined,
+          maxAnonUploadBytes: maxUploadBytes(env, false),
+          maxUserUploadBytes: maxUploadBytes(env, true)
   })}</script>`;
   const html = await response.text();
   const bodyAdjusted = routeFallbackHtml(html, request, options.fallback);

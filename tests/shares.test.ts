@@ -81,6 +81,7 @@ function supabaseEmpty() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 // ---------------------------------------------------------------------------
@@ -607,6 +608,136 @@ test("createShareRecord: empty HTML returns 413 (zero bytes)", async () => {
   });
 
   assert.equal(result.status, 413);
+});
+
+// ---------------------------------------------------------------------------
+// upload_rejected structured logging (413/422/429 observability)
+// ---------------------------------------------------------------------------
+
+function stubPassingRateLimit() {
+  vi.stubGlobal("fetch", async (url: unknown, init: unknown) => {
+    const u = String(url);
+    const method = (init as RequestInit)?.method ?? "GET";
+    if (method === "GET" && u.includes("slug=eq.")) return supabaseOk([]);
+    if (method === "GET" && u.includes("creator_ip_hash")) return supabaseOk([]);
+    throw new Error(`Unexpected: ${method} ${u}`);
+  });
+}
+
+function rejectionLog(warn: ReturnType<typeof vi.spyOn>) {
+  const entry = warn.mock.calls
+    .map((call) => {
+      try {
+        return JSON.parse(String(call[0])) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    })
+    .find((parsed) => parsed?.event === "upload_rejected");
+  return entry ?? null;
+}
+
+test("createShareRecord: 429 rejection logs upload_rejected with hashed identifiers only", async () => {
+  vi.stubGlobal("fetch", async (url: unknown, init: unknown) => {
+    const u = String(url);
+    const method = (init as RequestInit)?.method ?? "GET";
+    if (method === "GET" && u.includes("slug=eq.")) return supabaseOk([]);
+    if (method === "GET" && u.includes("creator_ip_hash")) return supabaseOk(new Array(11).fill({ id: "x" }));
+    throw new Error(`Unexpected: ${method} ${u}`);
+  });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+  const env = makeEnv();
+  const req = makeRequest("https://sharehtml.zhenjia.dev/api/shares", {}, {
+    "cf-connecting-ip": "203.0.113.99",
+    "user-agent": "secret-test-agent",
+  });
+
+  const result = await createShareRecord(env, makeCtx(), req, {
+    html: MINIMAL_HTML,
+    title: "",
+    user: null,
+  });
+
+  assert.equal(result.status, 429);
+  const entry = rejectionLog(warn);
+  assert.ok(entry, "upload_rejected should be logged for rate-limited uploads");
+  assert.equal(entry.reason, "rate_limited");
+  assert.equal(entry.status, 429);
+  assert.equal(entry.authenticated, false);
+  assert.match(String(entry.ip_hash), /^[0-9a-f]{64}$/);
+  assert.match(String(entry.ua_hash), /^[0-9a-f]{64}$/);
+  assert.equal(typeof entry.size_bytes, "number");
+  // Raw IP, user agent and any content/title must never appear in the log.
+  const raw = JSON.stringify(entry);
+  assert.ok(!raw.includes("203.0.113.99"));
+  assert.ok(!raw.includes("secret-test-agent"));
+  assert.ok(!raw.includes("Hello"));
+});
+
+test("createShareRecord: 413 rejection logs upload_rejected with size_bytes", async () => {
+  const bigHtml = "<!doctype html><html><body>" + "x".repeat(1024 * 1024 + 1) + "</body></html>";
+  stubPassingRateLimit();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+  const result = await createShareRecord(makeEnv(), makeCtx(), makeRequest(), {
+    html: bigHtml,
+    title: "",
+    user: null,
+  });
+
+  assert.equal(result.status, 413);
+  const entry = rejectionLog(warn);
+  assert.ok(entry, "upload_rejected should be logged for oversized uploads");
+  assert.equal(entry.reason, "too_large");
+  assert.equal(entry.status, 413);
+  assert.ok((entry.size_bytes as number) > 1024 * 1024);
+});
+
+test("createShareRecord: empty upload logs upload_rejected with reason empty_file", async () => {
+  stubPassingRateLimit();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+  const result = await createShareRecord(makeEnv(), makeCtx(), makeRequest(), {
+    html: "",
+    title: "",
+    user: null,
+  });
+
+  assert.equal(result.status, 413);
+  assert.equal(rejectionLog(warn)?.reason, "empty_file");
+});
+
+test("createShareRecord: 422 rejection logs upload_rejected with reason not_html", async () => {
+  stubPassingRateLimit();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+  const result = await createShareRecord(makeEnv(), makeCtx(), makeRequest(), {
+    html: "Hello, this is just plain text with no HTML markers.",
+    title: "",
+    user: null,
+  });
+
+  assert.equal(result.status, 422);
+  const entry = rejectionLog(warn);
+  assert.ok(entry, "upload_rejected should be logged for non-HTML content");
+  assert.equal(entry.reason, "not_html");
+  assert.equal(entry.status, 422);
+});
+
+test("createShareRecord: successful upload never logs upload_rejected", async () => {
+  const shareRow = makeShareRow();
+  vi.stubGlobal("fetch", makeCreateShareFetch(shareRow));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+  const result = await createShareRecord(makeEnv(), makeCtx(), makeRequest(), {
+    html: MINIMAL_HTML,
+    title: "",
+    user: null,
+  });
+
+  assert.ok(result.status === 201 || result.status === 202);
+  assert.equal(rejectionLog(warn), null, "accepted uploads must not log upload_rejected");
 });
 
 test("createShareRecord: R2 failure rolls back lifecycle_status to failed", async () => {
