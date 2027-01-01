@@ -127,6 +127,39 @@ test("browser ingest rejects server-only a2a_request events", async () => {
   expect(f).not.toHaveBeenCalled();
 });
 
+test("upload_failed error_code enum is ingested and forwarded to storage", async () => {
+  const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("true"));
+  expect((await ingestBrowserEvent(request({ ...valid, event: "upload_failed", error_code: "413" }), env)).status).toBe(204);
+  const payload = JSON.parse(String(f.mock.calls[0][1]?.body)).payload;
+  expect(payload.event_name).toBe("upload_failed");
+  expect(payload.error_code).toBe("413");
+});
+
+test.each(["413", "422", "429", "500", "4xx_other", "network"])("error_code enum value accepted: %s", async (code) => {
+  const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("true"));
+  expect((await ingestBrowserEvent(request({ ...valid, event: "upload_failed", error_code: code }), env)).status).toBe(204);
+  expect(f).toHaveBeenCalled();
+});
+
+test.each(["bad_code", "413 ", "4130", "", 413, null])("invalid error_code is rejected: %j", async (code) => {
+  const f = vi.spyOn(globalThis, "fetch");
+  expect((await ingestBrowserEvent(request({ ...valid, event: "upload_failed", error_code: code }), env)).status).toBe(400);
+  expect(f).not.toHaveBeenCalled();
+});
+
+test("error_code on events other than upload_failed is rejected", async () => {
+  const f = vi.spyOn(globalThis, "fetch");
+  expect((await ingestBrowserEvent(request({ ...valid, error_code: "413" }), env)).status).toBe(400);
+  expect(f).not.toHaveBeenCalled();
+});
+
+test("events without error_code still ingest with error_code null in payload", async () => {
+  const f = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("true"));
+  expect((await ingestBrowserEvent(request({ ...valid, event: "upload_failed" }), env)).status).toBe(204);
+  const payload = JSON.parse(String(f.mock.calls[0][1]?.body)).payload;
+  expect(payload.error_code).toBeNull();
+});
+
 test("buildEvent omits Referer when omitReferer is true while preserving default Referer extraction", () => {
   const req = new Request("https://app.example/a2a", {
     headers: { referer: "https://alice-secret-token-98765.example/account?private=42" },

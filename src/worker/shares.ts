@@ -99,6 +99,33 @@ export async function createShare(request: Request, env: Env, ctx: ExecutionCont
   }
 }
 
+/** Hash the uploader's IP and user-agent for logging/rate-limit correlation. */
+async function uploadIdentityHashes(request: Request, env: Env): Promise<[string, string]> {
+  const salt = env.IP_HASH_SALT ?? env.WORKER_API_SECRET;
+  return Promise.all([
+    hashText(getClientIp(request), salt),
+    hashText(request.headers.get("user-agent") ?? "unknown", salt),
+  ]);
+}
+
+/**
+ * Structured observability log for uploads rejected before any share row
+ * exists. Only hashed IP/UA, the rejection reason, the HTTP status and the
+ * byte size are recorded — never the HTML content, title, filename, slug or
+ * raw network identifiers. Emitted synchronously so Workers observability
+ * captures it even if waitUntil jobs are truncated.
+ */
+function logUploadRejection(entry: {
+  reason: string;
+  status: number;
+  authenticated: boolean;
+  ip_hash: string;
+  ua_hash: string;
+  size_bytes?: number;
+}): void {
+  console.warn(JSON.stringify({ event: "upload_rejected", ...entry }));
+}
+
 async function createShareFromForm(request: Request, env: Env, ctx: ExecutionContext, attribution: { session_id?: string; acquisition?: Acquisition; legacy_source?: string }): Promise<Response> {
   requireWorkerDatabaseAccess(env);
 
@@ -115,11 +142,15 @@ async function createShareFromForm(request: Request, env: Env, ctx: ExecutionCon
   Object.assign(attribution, parseUploadAnalytics(form.get("analytics")));
   const file = form.get("file");
   if (!isUploadFile(file)) {
+    const [ipHash, uaHash] = await uploadIdentityHashes(request, env);
+    logUploadRejection({ reason: "missing_file", status: 422, authenticated: user !== null, ip_hash: ipHash, ua_hash: uaHash });
     return json({ error: "Upload a single HTML file." }, 422);
   }
 
   const filename = file.name.toLowerCase();
   if (filename && !filename.endsWith(".html") && !filename.endsWith(".htm")) {
+    const [ipHash, uaHash] = await uploadIdentityHashes(request, env);
+    logUploadRejection({ reason: "bad_extension", status: 422, authenticated: user !== null, ip_hash: ipHash, ua_hash: uaHash, size_bytes: file.size });
     return json({ error: "Only .html files are supported in this version." }, 422);
   }
 
@@ -132,6 +163,8 @@ async function createShareFromForm(request: Request, env: Env, ctx: ExecutionCon
     ? "private_link"
     : null;
   if (!visibility) {
+    const [ipHash, uaHash] = await uploadIdentityHashes(request, env);
+    logUploadRejection({ reason: "invalid_visibility", status: 422, authenticated: user !== null, ip_hash: ipHash, ua_hash: uaHash, size_bytes: new TextEncoder().encode(html).length });
     return shareJson({ error: "Visibility must be public_unlisted or private_link." }, 422);
   }
 
@@ -159,21 +192,23 @@ export async function createShareRecord(
     source = "api",
   } = opts;
 
-  const ipHash = await hashText(getClientIp(request), env.IP_HASH_SALT ?? env.WORKER_API_SECRET);
-  const uaHash = await hashText(request.headers.get("user-agent") ?? "unknown", env.IP_HASH_SALT ?? env.WORKER_API_SECRET);
+  const [ipHash, uaHash] = await uploadIdentityHashes(request, env);
 
   const rateLimit = await checkUploadRate(env, user, ipHash);
   if (!rateLimit.allowed) {
+    logUploadRejection({ reason: "rate_limited", status: 429, authenticated: user !== null, ip_hash: ipHash, ua_hash: uaHash, size_bytes: new TextEncoder().encode(html).length });
     return { status: 429, body: { error: rateLimit.reason } };
   }
 
   const byteLength = new TextEncoder().encode(html).length;
   const maxBytes = maxUploadBytes(env, user !== null);
   if (byteLength <= 0 || byteLength > maxBytes) {
+    logUploadRejection({ reason: byteLength <= 0 ? "empty_file" : "too_large", status: 413, authenticated: user !== null, ip_hash: ipHash, ua_hash: uaHash, size_bytes: byteLength });
     return { status: 413, body: { error: `HTML must be between 1 byte and ${formatBytes(maxBytes)}.` } };
   }
 
   if (!looksLikeHtml(html)) {
+    logUploadRejection({ reason: "not_html", status: 422, authenticated: user !== null, ip_hash: ipHash, ua_hash: uaHash, size_bytes: byteLength });
     return { status: 422, body: { error: "The content does not look like an HTML document." } };
   }
 

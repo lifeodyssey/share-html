@@ -1,4 +1,5 @@
 import { numberEnv } from "./utils.ts";
+import { DEFAULT_ANON_MAX_BYTES, DEFAULT_USER_MAX_BYTES } from "../shared/upload.ts";
 
 /**
  * Minimal structural interface covering env fields consumed by config accessors.
@@ -10,9 +11,6 @@ export type ConfigEnv = {
   MAX_ANON_HTML_BYTES?: string;
   MAX_USER_HTML_BYTES?: string;
 };
-
-const DEFAULT_ANON_MAX_BYTES = 1024 * 1024;       // 1 MB
-const DEFAULT_USER_MAX_BYTES = 5 * 1024 * 1024;   // 5 MB
 
 /**
  * Return the maximum upload size in bytes for the given user context.

@@ -1,5 +1,8 @@
+import { UPLOAD_ERROR_CODES, type UploadErrorCode } from "../shared/upload";
+
 type Acquisition = { source?: string; medium?: string; campaign?: string; referrer_domain?: string };
 type Config = { analyticsEnabled?: boolean; ga4MeasurementId?: string };
+export type EventParams = { error_code?: UploadErrorCode };
 export type BrowserEvent = "page_view" | "upload_started" | "upload_failed" | "share_link_copied";
 export type Consent = "granted" | "denied";
 type Context = { session_id: string; acquisition: Acquisition };
@@ -117,17 +120,18 @@ export function uploadAnalyticsContext(): Context | null {
   return context;
 }
 
-export function trackBrowserEvent(event: BrowserEvent, pathname = window.location.pathname): void {
+export function trackBrowserEvent(event: BrowserEvent, pathname = window.location.pathname, params: EventParams = {}): void {
   const route = analyticsRoute(pathname);
   const current = uploadAnalyticsContext();
   if (!route || !current) return;
-  const payload = { event, event_id: crypto.randomUUID(), ...current, route };
+  const errorCode = params.error_code && UPLOAD_ERROR_CODES.includes(params.error_code) ? params.error_code : undefined;
+  const payload = { event, event_id: crypto.randomUUID(), ...current, route, ...(errorCode ? { error_code: errorCode } : {}) };
   void fetch("/api/analytics/events", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify(payload), credentials: "same-origin", keepalive: true,
   }).catch(() => { /* Usage measurement must never interfere with sharing. */ });
   // Share routes never send events to Google. Uploaded HTML is served separately.
-  if (route !== "/s/:slug") sendGoogleEvent(event, route, current.acquisition);
+  if (route !== "/s/:slug") sendGoogleEvent(event, route, current.acquisition, errorCode);
 }
 
 export function trackPage(pathname: string): void {
@@ -144,7 +148,7 @@ export function trackBrowserUploadSuccess(): void {
   if (current && window.location.pathname === "/") sendGoogleEvent("share_created", "/", current.acquisition);
 }
 
-function sendGoogleEvent(event: string, route: string, acquisition: Acquisition): void {
+function sendGoogleEvent(event: string, route: string, acquisition: Acquisition, errorCode?: UploadErrorCode): void {
   const id = config.ga4MeasurementId;
   if (!id || !/^G-[A-Z0-9]{5,20}$/.test(id) || readAnalyticsConsent() !== "granted") return;
   const target = window as AnalyticsWindow;
@@ -183,6 +187,7 @@ function sendGoogleEvent(event: string, route: string, acquisition: Acquisition)
     acquisition_campaign: acquisition.campaign ?? "unknown",
     referrer_domain: acquisition.referrer_domain ?? "unknown",
     transport: "browser", actor_evidence: "browser_event_self_reported",
+    ...(errorCode ? { error_code: errorCode } : {}),
     ...clientKind(),
   });
 }

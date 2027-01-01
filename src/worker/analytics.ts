@@ -1,4 +1,7 @@
 import { marketingPageForPath } from "../shared/marketing.ts";
+import { UPLOAD_ERROR_CODES } from "../shared/upload.ts";
+
+const uploadErrorCodes = new Set<string>(UPLOAD_ERROR_CODES);
 
 export type AnalyticsEnv = {
   ANALYTICS_ENABLED?: string;
@@ -68,7 +71,7 @@ export function acquisitionCategory(a: Acquisition): string {
 export type EventInput = {
   event_name: string; transport: Transport; route?: string; event_id?: string; session_id?: string;
   acquisition?: Acquisition; omitReferer?: boolean; status?: number; outcome?: string; legacy_source?: string;
-  mcp_method?: string; mcp_tool?: string; mcp_client?: string;
+  mcp_method?: string; mcp_tool?: string; mcp_client?: string; error_code?: string;
 };
 export function buildEvent(request: Request, input: EventInput) {
   let referrer_domain: string | undefined;
@@ -86,6 +89,7 @@ export function buildEvent(request: Request, input: EventInput) {
     status: input.status ?? null, outcome: input.outcome ?? null,
     legacy_source: input.legacy_source && token.test(input.legacy_source) ? input.legacy_source : null,
     mcp_method: input.mcp_method ?? null, mcp_tool: input.mcp_tool ?? null, mcp_client: input.mcp_client ?? null,
+    error_code: input.error_code && uploadErrorCodes.has(input.error_code) ? input.error_code : null,
   };
 }
 export async function analyticsRpc(env: AnalyticsEnv, name: string, body: unknown): Promise<unknown> {
@@ -127,6 +131,7 @@ export async function ingestBrowserEvent(request: Request, env: AnalyticsEnv): P
   let value: Record<string, unknown>;
   try { value = record(await boundedJson(request)); } catch (e) { return reply(e instanceof Error && e.message === "too_large" ? 413 : 400); }
   if (typeof value.event !== "string" || (!browserEvents.has(value.event) && !webMcpEvents.has(value.event)) || typeof value.event_id !== "string" || !uuid.test(value.event_id) || typeof value.session_id !== "string" || !uuid.test(value.session_id) || typeof value.route !== "string" || value.route.length > 512 || (value.acquisition !== undefined && (value.acquisition === null || typeof value.acquisition !== "object" || Array.isArray(value.acquisition)))) return reply(400);
+  if (value.error_code !== undefined && (typeof value.error_code !== "string" || !uploadErrorCodes.has(value.error_code) || value.event !== "upload_failed")) return reply(400);
   const webMcp = webMcpEvents.has(value.event);
   if (webMcp) {
     const toolEvent = value.event === "webmcp_call" || value.event === "webmcp_result";
@@ -140,7 +145,7 @@ export async function ingestBrowserEvent(request: Request, env: AnalyticsEnv): P
   const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${new Date().toISOString().slice(0, 10)}:${ip}`));
   const abuseKey = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   try {
-    const result = await analyticsRpc(env, "ingest_browser_analytics", { payload: buildEvent(request, { event_name: value.event, event_id: value.event_id, session_id: value.session_id, route: value.route, acquisition: sanitizeAcquisition(value.acquisition), transport: webMcp ? "webmcp" : "browser", ...(webMcp ? { outcome: typeof value.outcome === "string" ? value.outcome : undefined, mcp_tool: typeof value.tool === "string" ? value.tool : undefined, legacy_source: "webmcp" } : {}) }), abuse_key: abuseKey });
+    const result = await analyticsRpc(env, "ingest_browser_analytics", { payload: buildEvent(request, { event_name: value.event, event_id: value.event_id, session_id: value.session_id, route: value.route, acquisition: sanitizeAcquisition(value.acquisition), transport: webMcp ? "webmcp" : "browser", error_code: typeof value.error_code === "string" ? value.error_code : undefined, ...(webMcp ? { outcome: typeof value.outcome === "string" ? value.outcome : undefined, mcp_tool: typeof value.tool === "string" ? value.tool : undefined, legacy_source: "webmcp" } : {}) }), abuse_key: abuseKey });
     return reply(result === true ? 204 : 429);
   } catch { return reply(503); }
 }

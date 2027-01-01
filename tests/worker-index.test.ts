@@ -852,3 +852,40 @@ test("worker fetch: POST /a2a from blocked Claude crawler returns 403 and emits 
   assert.equal(jobs.length, 0);
   assert.equal(fetchSpy.mock.calls.length, 0);
 });
+
+test("GET /api/config exposes upload size limits for client pre-checks", async () => {
+  const env = makeEnv();
+  const response = await worker.fetch(
+    new Request("https://sharehtml.dev/api/config"),
+    env,
+    makeCtx()
+  );
+  assert.equal(response.status, 200);
+  const body = await response.json() as Record<string, unknown>;
+  assert.equal(body.maxAnonUploadBytes, 1048576);
+  assert.equal(body.maxUserUploadBytes, 5242880);
+});
+
+test("GET /api/config reflects MAX_ANON_HTML_BYTES / MAX_USER_HTML_BYTES overrides", async () => {
+  const env = { ...makeEnv(), MAX_ANON_HTML_BYTES: "2097152", MAX_USER_HTML_BYTES: "8388608" };
+  const response = await worker.fetch(
+    new Request("https://sharehtml.dev/api/config"),
+    env,
+    makeCtx()
+  );
+  const body = await response.json() as Record<string, unknown>;
+  assert.equal(body.maxAnonUploadBytes, 2097152);
+  assert.equal(body.maxUserUploadBytes, 8388608);
+});
+
+test("injected window.__APP_CONFIG__ includes upload size limits", async () => {
+  const env = makeEnv();
+  const response = await worker.fetch(
+    new Request("https://sharehtml.dev/"),
+    env,
+    makeCtx()
+  );
+  const html = await response.text();
+  assert.ok(html.includes('"maxAnonUploadBytes":1048576'));
+  assert.ok(html.includes('"maxUserUploadBytes":5242880'));
+});

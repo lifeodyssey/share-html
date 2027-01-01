@@ -1,4 +1,5 @@
 import type { PublicShare, ShareVisibility } from "../shared/types";
+import type { UploadErrorCode } from "../shared/upload";
 import { trackBrowserEvent, trackBrowserUploadSuccess, uploadAnalyticsContext } from "./analytics";
 
 // ---------------------------------------------------------------------------
@@ -10,6 +11,8 @@ export type AppConfig = {
   supabasePublishableKey: string;
   analyticsEnabled?: boolean;
   ga4MeasurementId?: string;
+  maxAnonUploadBytes?: number;
+  maxUserUploadBytes?: number;
 };
 
 export type UploadResult = {
@@ -41,6 +44,20 @@ export class ApiRequestError extends Error {
   }
 }
 
+/**
+ * Maps an upload failure to the allowlisted error_code enum used by the
+ * `upload_failed` analytics event. `network` means fetch threw before any
+ * HTTP response existed (offline, DNS failure, blocked connection).
+ */
+export function uploadErrorCode(error: unknown): UploadErrorCode {
+  if (!(error instanceof ApiRequestError)) return "network";
+  if (error.status === 413 || error.status === 422 || error.status === 429) {
+    return String(error.status) as UploadErrorCode;
+  }
+  if (error.status >= 500) return "500";
+  return "4xx_other";
+}
+
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
@@ -56,7 +73,7 @@ async function expectOk<T>(res: Response, fallback: string): Promise<T> {
   try {
     payload = (await res.json()) as T & ApiError;
   } catch {
-    if (!res.ok) throw new Error(fallback);
+    if (!res.ok) throw new ApiRequestError(fallback, res.status);
   }
   if (!res.ok) throw new ApiRequestError(payload?.error ?? fallback, res.status, payload?.code);
   return payload as T;
@@ -118,7 +135,7 @@ export async function uploadShare(
     if (analytics && result.share.lifecycle_status === "active") trackBrowserUploadSuccess();
     return result;
   } catch (error) {
-    if (analytics) trackBrowserEvent("upload_failed");
+    if (analytics) trackBrowserEvent("upload_failed", undefined, { error_code: uploadErrorCode(error) });
     throw error;
   }
 }
